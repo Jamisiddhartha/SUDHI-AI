@@ -1,0 +1,28 @@
+appId: ai.sudhi.desktop
+productName: Sudhi AI
+copyright: Copyright © 2026 Sudhi AI
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - "!dist/**/*.map"
+  - "!dist-electron/**/*.map"
+extraMetadata:
+  main: dist-electron/main.cjs
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  verifyUpdateCodeSignature: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Sudhi AI
+  artifactName: "Sudhi-AI-Setup-${version}.${ext}"
