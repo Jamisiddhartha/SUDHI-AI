@@ -66,7 +66,7 @@ describe('PostgreSQL schema, persistence & crash recovery', () => {
       const updatedProject = await updateProjectConfig(project.id, {
         allowedProviders: ['codex', 'antigravity']
       });
-      expect(updatedProject.allowedProviders).toEqual(['codex', 'antigravity']);
+      expect(updatedProject.allowedProviders).toEqual(['antigravity']);
 
       const att = await addAttachment({
         projectId: project.id,

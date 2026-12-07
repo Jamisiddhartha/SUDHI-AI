@@ -105,7 +105,7 @@ export interface StitchOAuthAppInfo {
 }
 
 export interface ProjectAcceptanceConfig {
-  antigravityWorkers?: 'local' | 'managed_gemini';
+  antigravityWorkers?: 'local' | 'managed_gemini' | 'managed_adc';
   stitchAccountId?: string | null;
   designComparison?: 'auto' | 'always' | 'off';
   designFallbackPolicy?: DesignFallbackPolicy;

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   designCriteria,
   designScore,
+  type DesignDecision,
   type DesignReview,
   type Designer
 } from '../../electron/shared/design';
@@ -22,8 +23,11 @@ function formatCountdown(targetIso: string | null, nowMs: number): string | null
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function DesignComparison({ runId, revision }: { runId: string; revision: string }) {
-  const [review, setReview] = useState<DesignReview | null>(null);
+export function DesignComparison({ runId, review, running, loadError }: {
+  runId: string; review: DesignReview | null; running: boolean; loadError?: string;
+}) {
+  const [confirmed, setConfirmed] = useState<DesignDecision | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState('');
   const [replacementKey, setReplacementKey] = useState('');
   const [savingKey, setSavingKey] = useState(false);
@@ -31,32 +35,27 @@ export function DesignComparison({ runId, revision }: { runId: string; revision:
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
 
+  const decision = review?.decision ?? confirmed;
+  const choiceDeadline = running && !decision ? review?.choiceDeadline : null;
   useEffect(() => {
-    let active = true;
-    window.sudhi
-      .getDesignReview(runId)
-      .then((data) => {
-        if (active) {
-          setReview(data);
-          setError('');
-        }
-      })
-      .catch((err) => {
-        if (active) setError(String(err));
-      });
-    return () => {
-      active = false;
-    };
-  }, [runId, revision]);
-
-  useEffect(() => {
-    if (!review?.nextRetryAt) return;
+    if (!review?.nextRetryAt && !choiceDeadline) return;
     setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [review?.nextRetryAt]);
+  }, [review?.nextRetryAt, choiceDeadline]);
 
-  const decision = review?.decision;
+  const canChoose = Boolean(choiceDeadline && Date.parse(choiceDeadline) > nowMs);
+  const select = async (provider: Designer) => {
+    setChoosing(true);
+    setError('');
+    try {
+      setConfirmed(await window.sudhi.chooseDesign(runId, provider));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setChoosing(false);
+    }
+  };
   const isSingleDesign = decision?.mode === 'single_design';
   const countdown = formatCountdown(review?.nextRetryAt ?? null, nowMs);
 
@@ -111,15 +110,16 @@ export function DesignComparison({ runId, revision }: { runId: string; revision:
           </div>
           {decision && (
             <span className={`badge ${isSingleDesign ? 'badge-warn' : 'badge-success'}`}>
-              {isSingleDesign ? 'Single OpenAI design (No comparison)' : 'Compared'}
+              {decision.selectedBy === 'user' ? 'Your choice' : decision.selectedBy === 'antigravity'
+                ? 'Antigravity’s choice' : isSingleDesign ? 'Single OpenAI design (No comparison)' : 'Compared'}
             </span>
           )}
         </div>
       </div>
 
-      {error && (
+      {(error || loadError) && (
         <div className="error-banner" role="alert">
-          {error}
+          {error || loadError}
         </div>
       )}
 
@@ -191,10 +191,15 @@ export function DesignComparison({ runId, revision }: { runId: string; revision:
           ? isSingleDesign
             ? 'Single OpenAI Codex design handed to Antigravity (Stitch unavailable — not a comparison winner)'
             : labels[decision.winner] + ' selected for Antigravity'
+          : choiceDeadline
+            ? canChoose ? 'Choose the design Antigravity should build' : 'Antigravity is choosing a design'
           : review?.waitReason
             ? 'Preserving completed previews while waiting for Stitch'
             : 'Waiting for both designs and their review'}
       </strong>
+      {canChoose && (
+        <div>Time to choose <strong role="timer">{formatCountdown(choiceDeadline ?? null, nowMs)}</strong>. When time runs out, Antigravity chooses for you.</div>
+      )}
 
       {decision?.note && (
         <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{decision.note}</div>
@@ -213,6 +218,10 @@ export function DesignComparison({ runId, revision }: { runId: string; revision:
           const isMobileMissing =
             viewport === 'mobile' &&
             !(provider === 'stitch' ? review?.stitchMobile : review?.codexMobile);
+          const screenshot = imgSrc && (
+            <img src={imgSrc} alt={`${labels[provider]} proposed ${isMobileMissing ? 'desktop' : viewport} interface`}
+              style={viewport === 'mobile' ? { maxWidth: 260, marginInline: 'auto' } : undefined} />
+          );
           return (
             <div key={provider}>
               <h4>
@@ -223,13 +232,15 @@ export function DesignComparison({ runId, revision }: { runId: string; revision:
                   <span className="badge badge-warn">Unavailable</span>
                 ) : null}
               </h4>
-              {imgSrc ? (
+              {screenshot ? (
                 <div>
-                  <img
-                    src={imgSrc}
-                    style={viewport === 'mobile' ? { maxWidth: 260, marginInline: 'auto' } : undefined}
-                    alt={`${labels[provider]} proposed ${viewport} interface`}
-                  />
+                  {canChoose ? (
+                    <button type="button" className="design-choice" disabled={choosing}
+                      onClick={() => select(provider)}>
+                      {screenshot}
+                      Choose {labels[provider]}
+                    </button>
+                  ) : screenshot}
                   {isMobileMissing && (
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
                       Showing desktop preview (mobile capture unavailable for external stylesheet assets)

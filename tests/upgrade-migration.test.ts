@@ -67,7 +67,7 @@ describe('PostgreSQL additive upgrade migrations (v1 001_init -> latest)', () =>
         [doneTaskId, pausedTaskId, runId]
       );
 
-      // Execute additive forward migrations (002..007)
+      // Execute additive forward migrations
       const applied = await runMigrations(upgradePool);
       expect(applied).toEqual([
         '002_run_owner.sql',
@@ -75,7 +75,8 @@ describe('PostgreSQL additive upgrade migrations (v1 001_init -> latest)', () =>
         '004_stitch_resilience.sql',
         '005_managed_worker_identity.sql',
         '006_worker_leases_and_concurrency.sql',
-        '007_stitch_accounts.sql'
+        '007_stitch_accounts.sql',
+        '008_design_choice.sql'
       ]);
 
       // Confirm idempotency on second boot

@@ -20,6 +20,7 @@ import {
   Activity
 } from 'lucide-react';
 import type { DesignReview } from '../../electron/shared/design';
+import { isRepositoryWorker } from '../../electron/shared/provider-roles';
 import type {
   ApprovalRequestRecord,
   ProjectReadinessIssue,
@@ -186,7 +187,7 @@ export const CenterWorkspace: React.FC<{
   const [showLiveIframe, setShowLiveIframe] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selection, setSelection] = useState<CanvasNodeSelection | null>(null);
-  const [designReview, setDesignReview] = useState<DesignReview | null>(null);
+  const [loadedReview, setLoadedReview] = useState<{ runId: string; data: DesignReview | null; error?: string } | null>(null);
   const [dismissedReconnect, setDismissedReconnect] = useState<Record<string, boolean>>({});
   const [reconnectingStitch, setReconnectingStitch] = useState(false);
   const [stitchReconnectErr, setStitchReconnectErr] = useState<string | null>(null);
@@ -198,6 +199,9 @@ export const CenterWorkspace: React.FC<{
 
   const { activeProject, activeRun, runs, tasks, attachments, connections, approvals, events, readiness } =
     snapshot;
+  const designReview = loadedReview?.runId === activeRun?.id ? loadedReview?.data ?? null : null;
+  const designRevision = events.filter(ev => ev.category === 'design' || ev.category === 'design-wait')
+    .map(ev => ev.id).join(',');
 
   const currentPrompt = activeProject ? draftPrompts[activeProject.id] ?? '' : '';
   const setCurrentPrompt = (value: string) => {
@@ -209,7 +213,7 @@ export const CenterWorkspace: React.FC<{
     ? connections.filter(
         (c) =>
           c.status === 'connected' &&
-          activeProject.allowedProviders.includes(c.provider) &&
+          isRepositoryWorker(activeProject, c) &&
           (c.permittedProjectIds === null || c.permittedProjectIds.includes(activeProject.id))
       )
     : [];
@@ -228,20 +232,27 @@ export const CenterWorkspace: React.FC<{
 
   useEffect(() => {
     if (!activeRun?.plan?.compareDesigns) {
-      setDesignReview(null);
+      setLoadedReview(null);
       return;
     }
     let mounted = true;
     window.sudhi
       .getDesignReview(activeRun.id)
       .then((rev) => {
-        if (mounted) setDesignReview(rev);
+        if (mounted) setLoadedReview({ runId: activeRun.id, data: rev });
       })
-      .catch(() => undefined);
+      .catch(err => {
+        if (mounted) setLoadedReview({ runId: activeRun.id, data: null, error: String(err) });
+      });
     return () => {
       mounted = false;
     };
-  }, [activeRun?.id, activeRun?.status, events.length]);
+  }, [activeRun?.id, activeRun?.status, activeRun?.plan?.compareDesigns, designRevision]);
+
+  const choiceDeadline = activeRun?.status === 'running' && !designReview?.decision ? designReview?.choiceDeadline : null;
+  useEffect(() => {
+    if (choiceDeadline && Date.parse(choiceDeadline) > Date.now()) setTab('preview');
+  }, [choiceDeadline]);
 
   useEffect(() => {
     if (activeRun) {
@@ -371,7 +382,8 @@ export const CenterWorkspace: React.FC<{
     setSubmitting(true);
     setError(null);
     try {
-      await onStartRun(currentPrompt.trim(), plannerConnId || null);
+      const planner = eligibleConnections.find(c => c.id === plannerConnId);
+      await onStartRun(currentPrompt.trim(), planner?.id ?? null);
       setCurrentPrompt('');
       setComposeNew(false);
       setTab('canvas');
@@ -606,10 +618,10 @@ export const CenterWorkspace: React.FC<{
                   <select
                     className="select"
                     style={{ width: 220 }}
-                    value={plannerConnId}
+                    value={eligibleConnections.some(c => c.id === plannerConnId) ? plannerConnId : ''}
                     onChange={(e) => setPlannerConnId(e.target.value)}
                   >
-                    <option value="">Auto-select worker pool</option>
+                    <option value="">Auto-select Antigravity planner</option>
                     {eligibleConnections.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.displayLabel} ({c.provider === 'managed_api' ? 'Pool' : c.provider})
@@ -678,12 +690,9 @@ export const CenterWorkspace: React.FC<{
                   <DesignComparison
                     key={`wait-${activeRun.id}`}
                     runId={activeRun.id}
-                    revision={
-                      events
-                        .filter((ev) => ev.category === 'design' || ev.category === 'design-wait')
-                        .map((ev) => ev.id)
-                        .join(',') + activeRun.status
-                    }
+                    review={designReview}
+                    loadError={loadedReview?.error}
+                    running={false}
                   />
                 )}
               </div>
@@ -865,12 +874,9 @@ export const CenterWorkspace: React.FC<{
                     <DesignComparison
                       key={activeRun.id}
                       runId={activeRun.id}
-                      revision={
-                        events
-                          .filter((event) => event.category === 'design' || event.category === 'design-wait')
-                          .map((event) => event.id)
-                          .join(',') + activeRun.status
-                      }
+                      review={designReview}
+                      loadError={loadedReview?.error}
+                      running={activeRun.status === 'running'}
                     />
                   ) : (
                     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

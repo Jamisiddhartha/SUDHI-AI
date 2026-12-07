@@ -9,7 +9,7 @@ import type {
   WorkspaceSnapshot
 } from '../shared/types';
 
-import type { DesignReview } from '../shared/design';
+import type { DesignDecision, Designer, DesignReview } from '../shared/design';
 
 export interface SudhiBridgeApi {
   hasStitchKey: () => Promise<boolean>;
@@ -33,6 +33,7 @@ export interface SudhiBridgeApi {
   }) => Promise<{ snapshot: WorkspaceSnapshot; account: StitchAccountRecord }>;
   removeStitchAccount: (accountId: string) => Promise<WorkspaceSnapshot>;
   getDesignReview: (runId: string) => Promise<DesignReview | null>;
+  chooseDesign: (runId: string, winner: Designer) => Promise<DesignDecision>;
   getSnapshot: () => Promise<WorkspaceSnapshot>;
   configureDatabase: (databaseUrl: string) => Promise<WorkspaceSnapshot>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<WorkspaceSnapshot>;
@@ -134,6 +135,7 @@ const api: SudhiBridgeApi = {
   connectStitchApiKey: input => ipcRenderer.invoke('sudhi:stitch-connect-apikey', input),
   removeStitchAccount: accountId => ipcRenderer.invoke('sudhi:stitch-remove-account', accountId),
   getDesignReview: runId => ipcRenderer.invoke('sudhi:design-review', runId),
+  chooseDesign: (runId, winner) => ipcRenderer.invoke('sudhi:choose-design', runId, winner),
   getSnapshot: () => ipcRenderer.invoke('sudhi:get-snapshot'),
   configureDatabase: (databaseUrl) => ipcRenderer.invoke('sudhi:configure-database', databaseUrl),
   updateSettings: (patch) => ipcRenderer.invoke('sudhi:update-settings', patch),

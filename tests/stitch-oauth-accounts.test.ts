@@ -33,6 +33,11 @@ import { encryptSecretPayload } from '../electron/main/security/vault';
 import { redactSecrets } from '../electron/shared/redactor';
 import type { RunPlan } from '../electron/shared/types';
 
+vi.mock('../electron/shared/design', async original => ({
+  ...await original<typeof import('../electron/shared/design')>(),
+  designChoiceWindowMs: 50
+}));
+
 const sdkClientConfigs: Array<{ accessToken?: string; apiKey?: string; projectId?: string }> = [];
 let stitchCallBehavior: 'ok' | 'quota' | 'unauthorized' = 'ok';
 

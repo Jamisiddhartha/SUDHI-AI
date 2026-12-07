@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RefreshCw, X, LogOut, KeyRound, CheckCircle2, AlertCircle, Server } from 'lucide-react';
 import type { AppSettings, AuthMode, WorkspaceSnapshot } from '../../electron/shared/types';
+import { usesAntigravityRuntime } from '../../electron/shared/provider-roles';
 
 import { StitchConnection } from './StitchConnection';
 
@@ -112,7 +113,7 @@ export const ConnectionsModal: React.FC<{
                 Workers, Capacity & Engine Connections
               </div>
               <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>
-                Keep personal Google sign-in for interactive work; configure project-authorized Gemini API, Google Cloud, or OpenAI pools for up to 10 automatic parallel workers.
+                Antigravity plans and implements repository changes. Connect ChatGPT and Google Stitch for design previews.
               </div>
             </div>
           </div>
@@ -130,9 +131,9 @@ export const ConnectionsModal: React.FC<{
           {/* Worker Pool Summary */}
           {(() => {
             const totalSlots = snapshot.connections
-              .filter((c) => c.status === 'connected')
+              .filter((c) => c.status === 'connected' && usesAntigravityRuntime(c))
               .reduce((acc, c) => acc + Math.min(10, c.maxConcurrency ?? 1), 0);
-            const activeSlots = snapshot.connections.reduce((acc, c) => acc + Math.max(0, c.activeSessions), 0);
+            const activeSlots = snapshot.connections.filter(usesAntigravityRuntime).reduce((acc, c) => acc + Math.max(0, c.activeSessions), 0);
             const readySlots = Math.max(0, totalSlots - activeSlots);
             const attentionCnt = snapshot.connections.filter((c) =>
               ['needs_auth', 'rate_limited', 'error', 'cli_missing'].includes(c.status)
@@ -207,7 +208,7 @@ export const ConnectionsModal: React.FC<{
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <label style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                ChatGPT / OpenAI Codex Auth Mode
+                ChatGPT / OpenAI Codex design previews
               </label>
               <div style={{ display: 'flex', gap: 6 }}>
                 <select
@@ -437,7 +438,6 @@ export const ConnectionsModal: React.FC<{
                 >
                   <option value="gemini-api">Google Gemini API Project</option>
                   <option value="google-adc">Google Cloud ADC Project</option>
-                  <option value="openai-api">OpenAI API Project</option>
                 </select>
               </div>
               <div>
@@ -482,7 +482,7 @@ export const ConnectionsModal: React.FC<{
               <input
                 className="input mono"
                 type={orgMode === 'google-adc' ? 'text' : 'password'}
-                placeholder={orgMode === 'google-adc' ? 'my-gcp-project-id' : 'sk-... / AIza...'}
+                  placeholder={orgMode === 'google-adc' ? 'my-gcp-project-id' : 'Gemini API key'}
                 value={orgSecret}
                 onChange={(e) => setOrgSecret(e.target.value)}
               />

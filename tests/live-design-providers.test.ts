@@ -24,7 +24,7 @@ vi.mock('../electron/main/providers/stitch', async original => ({
 const mode = process.env.SUDHI_LIVE_DESIGN;
 // Design generation, comparison, and implementation make separate live provider calls.
 const stageTimeoutMs = 600_000;
-it.skipIf(mode !== 'fixture-stitch' && mode !== 'all-live')('generates and reviews with live Codex and implements the selected design using live Antigravity', async () => {
+it.skipIf(mode !== 'fixture-stitch' && mode !== 'all-live')('generates with live Codex and reviews and implements using live Antigravity', async () => {
   const config = loadDatabaseEnv(process.cwd());
   await runMigrations(await connectDatabasePool(config.databaseUrl!));
   const root = await mkdtemp(path.join(os.tmpdir(), 'sudhi-live-design-'));

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import type {
-  AppSettings,
   AuthMode,
   ProviderConnection,
   ProviderModelInfo,
@@ -9,20 +8,8 @@ import type {
   TaskRouting
 } from '../../shared/types';
 import { redactSecrets } from '../../shared/redactor';
-import { evaluateCommandSafety, localProviderCredentials } from '../security/policy';
+import { localProviderCredentials } from '../security/policy';
 import { JsonRpcClient } from './jsonrpc';
-
-export interface CodexApprovalCallback {
-  (req: {
-    externalRequestId: string;
-    kind: 'command' | 'file_change' | 'permissions' | 'user_input';
-    title: string;
-    details: Record<string, unknown>;
-  }): Promise<{
-    approved: boolean;
-    answers?: Record<string, { answers: string[] }>;
-  }>;
-}
 
 export interface CodexTaskExecutionInput {
   binaryPath: string;
@@ -30,14 +17,10 @@ export interface CodexTaskExecutionInput {
   prompt: string;
   model: string | null;
   effort?: TaskRouting['effort'] | null;
-  readOnlyTask?: boolean;
   outputSchema?: Record<string, unknown> | null;
   images?: string[];
-  resumeThreadId?: string | null;
-  settings: AppSettings;
   envOverrides?: NodeJS.ProcessEnv;
   onStreamChunk: (chunk: string) => void;
-  onApproval: CodexApprovalCallback;
 }
 
 export interface CodexTaskHandle {
@@ -378,7 +361,7 @@ export async function logoutCodex(binaryPath: string): Promise<void> {
   }
 }
 
-export function runCodexTask(input: CodexTaskExecutionInput): CodexTaskHandle {
+export function runCodexDesignPreview(input: CodexTaskExecutionInput): CodexTaskHandle {
   let client: JsonRpcClient | null = null;
   let cancelled = false;
   let turnTimeout: NodeJS.Timeout | undefined;
@@ -394,60 +377,12 @@ export function runCodexTask(input: CodexTaskExecutionInput): CodexTaskHandle {
       client = await initCodexClient(input.binaryPath, input.worktreePath, input.envOverrides);
       if (cancelled) throw new Error('Codex task was cancelled.');
 
-      client.onServerRequest(async (method, params, id) => {
-        const p = (params ?? {}) as Record<string, unknown>;
-
-        if (method === 'item/commandExecution/requestApproval') {
-          const command = String(p.command ?? '');
-          const safety = evaluateCommandSafety(command, input.settings);
-          if (!safety.allowed) {
-            return { decision: 'decline' };
-          }
-          if (input.readOnlyTask) {
-            return { decision: 'decline' };
-          }
-          const res = await input.onApproval({
-            externalRequestId: String(id),
-            kind: 'command',
-            title: `Codex command approval: ${command}`,
-            details: p
-          });
-          return { decision: res.approved ? 'accept' : 'decline' };
+      client.onServerRequest(async (method) => {
+        if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
+          return { decision: 'decline' };
         }
-
-        if (method === 'item/fileChange/requestApproval') {
-          if (input.readOnlyTask) {
-            return { decision: 'decline' };
-          }
-          const res = await input.onApproval({
-            externalRequestId: String(id),
-            kind: 'file_change',
-            title: `Codex file change approval${p.grantRoot ? `: ${String(p.grantRoot)}` : ''}`,
-            details: p
-          });
-          return { decision: res.approved ? 'accept' : 'decline' };
-        }
-
-        if (method === 'item/permissions/requestApproval') {
-          const res = await input.onApproval({
-            externalRequestId: String(id),
-            kind: 'permissions',
-            title: 'Codex additional permissions request',
-            details: p
-          });
-          return { permissions: res.approved ? p.permissions ?? {} : {} };
-        }
-
-        if (method === 'item/tool/requestUserInput') {
-          const res = await input.onApproval({
-            externalRequestId: String(id),
-            kind: 'user_input',
-            title: 'Codex requested user input',
-            details: p
-          });
-          return { answers: res.answers ?? {} };
-        }
-
+        if (method === 'item/permissions/requestApproval') return { permissions: {} };
+        if (method === 'item/tool/requestUserInput') return { answers: {} };
         throw new Error(`Unsupported Codex server request: ${method}`);
       });
 
@@ -505,17 +440,13 @@ export function runCodexTask(input: CodexTaskExecutionInput): CodexTaskHandle {
         turnDoneReject(new Error(`Codex app-server exited unexpectedly (code=${code})`));
       });
 
-      const threadRes = input.resumeThreadId
-        ? await client.request<{ thread: { id: string } }>('thread/resume', {
-            threadId: input.resumeThreadId
-          })
-        : await client.request<{ thread: { id: string } }>('thread/start', {
-            model: input.model,
-            cwd: input.worktreePath,
-            approvalPolicy: input.settings.requireCommandApproval ? 'on-request' : 'never',
-            sandbox: input.readOnlyTask ? 'read-only' : 'workspace-write',
-            serviceName: 'sudhi_ai'
-          });
+      const threadRes = await client.request<{ thread: { id: string } }>('thread/start', {
+        model: input.model,
+        cwd: input.worktreePath,
+        approvalPolicy: 'never',
+        sandbox: 'read-only',
+        serviceName: 'sudhi_ai'
+      });
 
       threadId = threadRes.thread.id;
       resolveSessionId(threadId);

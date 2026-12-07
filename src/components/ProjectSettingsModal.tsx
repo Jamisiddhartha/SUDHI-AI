@@ -9,7 +9,6 @@ import type {
 
 const ALL_PROVIDERS: Array<{ id: ProviderType; label: string }> = [
   { id: 'antigravity', label: 'Google Antigravity (ACP)' },
-  { id: 'codex', label: 'ChatGPT / OpenAI Codex' },
   { id: 'managed_api', label: 'Organization Capacity (API / Cloud)' }
 ];
 
@@ -24,13 +23,13 @@ export const ProjectSettingsModal: React.FC<{
     defaultBranch: string;
   }) => Promise<void>;
 }> = ({ project, stitchAccounts = [], onClose, onSave }) => {
-  const [allowed, setAllowed] = useState<ProviderType[]>(project.allowedProviders);
+  const [allowed, setAllowed] = useState<ProviderType[]>(project.allowedProviders.filter(p => p !== 'codex'));
   const [defaultBranch, setDefaultBranch] = useState(project.defaultBranch);
   const [buildCommand, setBuildCommand] = useState(project.acceptanceConfig.buildCommand ?? '');
   const [testCommand, setTestCommand] = useState(project.acceptanceConfig.testCommand ?? '');
   const [devCommand, setDevCommand] = useState(project.acceptanceConfig.devCommand ?? '');
   const [previewUrl, setPreviewUrl] = useState(project.acceptanceConfig.previewUrl ?? '');
-  const [designMode, setDesignMode] = useState<NonNullable<ProjectAcceptanceConfig['designComparison']>>(project.acceptanceConfig.designComparison ?? 'off');
+  const [designMode, setDesignMode] = useState<'auto' | 'off'>(project.acceptanceConfig.designComparison === 'always' ? 'auto' : project.acceptanceConfig.designComparison ?? 'off');
   const [stitchAccountId, setStitchAccountId] = useState<string>(project.acceptanceConfig.stitchAccountId ?? '');
   const [workers, setWorkers] = useState(project.acceptanceConfig.antigravityWorkers ?? 'local');
   const [saving, setSaving] = useState(false);
@@ -99,14 +98,14 @@ export const ProjectSettingsModal: React.FC<{
             <select id="agy-workers" className="select" value={workers} onChange={event => setWorkers(event.target.value as typeof workers)}>
               <option value="local">Signed-in local Antigravity CLI</option>
               <option value="managed_gemini">Project-authorized Gemini API connections</option>
+              <option value="managed_adc">Project-authorized Google Cloud ADC connections</option>
             </select>
-            {workers === 'managed_gemini' && <div>Enable Antigravity and Organization Capacity above, then add each billed Gemini worker in Connections. Independent tasks share the authorized pool.</div>}
+            {workers !== 'local' && <div>Enable Antigravity and Organization Capacity above, then add the project’s Google workers in Connections.</div>}
             <label htmlFor="design-mode" className="section-label">Automatic design comparison</label>
             <select id="design-mode" className="select" value={designMode}
               onChange={event => setDesignMode(event.target.value as typeof designMode)}>
               <option value="off">Off</option>
               <option value="auto">When the prompt needs a new or redesigned interface</option>
-              <option value="always">For every prompt without an attached design</option>
             </select>
             <label htmlFor="stitch-account-select" className="section-label">
               Google Stitch account for {project.name}
@@ -133,8 +132,7 @@ export const ProjectSettingsModal: React.FC<{
             <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
               Only the assigned account’s encrypted tokens are used for this repository. Other accounts are never used silently.
             </div>
-            <div>Send the prompt to Google Stitch and OpenAI Codex. Codex compares both previews, then Antigravity implements the selected design. Attached HTML or images take precedence.</div>
-            <div>Implementation starts after both previews have been compared. Interrupted runs keep their completed preview.</div>
+            <div>Google Stitch and OpenAI Codex each generate a preview. Once both are ready, you have one minute to choose. If time runs out, Antigravity picks a design. Antigravity then implements the selected design. Attached HTML or images take precedence.</div>
             <div className="section-label">Verification & Preview Commands (Per Project)</div>
             <div>
               <label style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Target Branch</label>

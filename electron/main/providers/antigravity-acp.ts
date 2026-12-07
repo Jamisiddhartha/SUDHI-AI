@@ -530,6 +530,9 @@ export function runAntigravityTask(input: AcpTaskExecutionInput): AcpTaskHandle 
         clientInfo: { name: 'sudhi-ai', version: '0.1.0' }
       });
 
+      if (input.readOnlyTask && input.images?.length && !init.agentCapabilities?.promptCapabilities?.image) {
+        throw new Error('This Antigravity connection cannot review screenshots. Connect an image-capable Antigravity provider and resume the run.');
+      }
       if (input.authentication) await client.request('authenticate', { methodId: input.authentication });
       let session: AcpSession;
       if (input.resumeSessionId) {

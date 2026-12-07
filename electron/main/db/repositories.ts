@@ -162,7 +162,7 @@ function mapProject(r: Record<string, unknown>): ProjectRecord {
     rootPath: String(r.root_path),
     defaultBranch: String(r.default_branch),
     allowedProviders: Array.isArray(r.allowed_providers)
-      ? (r.allowed_providers as ProviderType[])
+      ? (r.allowed_providers as ProviderType[]).filter(provider => provider !== 'codex')
       : [],
     acceptanceConfig: (r.acceptance_config as ProjectAcceptanceConfig) ?? {},
     createdAt: iso(r.created_at),
@@ -198,7 +198,7 @@ export async function upsertProject(input: {
   }
 
   const id = crypto.randomUUID();
-  const allowed = input.allowedProviders ?? [];
+  const allowed = input.allowedProviders?.filter(provider => provider !== 'codex') ?? [];
   const res = await pool.query(
     `INSERT INTO projects (id, name, root_path, default_branch, allowed_providers)
      VALUES ($1,$2,$3,$4,$5::jsonb) RETURNING *`,
@@ -217,7 +217,7 @@ export async function updateProjectConfig(
 ): Promise<ProjectRecord> {
   const current = await getProjectById(projectId);
   if (!current) throw new Error(`Project ${projectId} not found.`);
-  const allowed = patch.allowedProviders ?? current.allowedProviders;
+  const allowed = patch.allowedProviders?.filter(provider => provider !== 'codex') ?? current.allowedProviders;
   const acceptance = patch.acceptanceConfig ?? current.acceptanceConfig;
   const branch = patch.defaultBranch ?? current.defaultBranch;
 

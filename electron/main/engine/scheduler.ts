@@ -8,6 +8,7 @@ import type {
   TaskRecord
 } from '../../shared/types';
 import { redactSecrets, scanUnifiedDiffForSecrets } from '../../shared/redactor';
+import { usesAntigravityRuntime } from '../../shared/provider-roles';
 import {
   appendRunEvent,
   cancelPendingApprovalsForRun,
@@ -335,9 +336,9 @@ export class RunEngine extends EventEmitter {
     const project = await getProjectById(input.projectId);
     if (!project) throw new Error('Project not found.');
     if (!input.prompt.trim()) throw new Error('Prompt cannot be empty.');
-    if (project.allowedProviders.length === 0) {
+    if (!project.allowedProviders.some(p => p === 'antigravity' || p === 'managed_api')) {
       throw new Error(
-        `No providers are authorized for "${project.name}". Enable at least one provider in Project Settings.`
+        `Authorize an Antigravity worker for "${project.name}" in Project Settings.`
       );
     }
 
@@ -483,7 +484,7 @@ export class RunEngine extends EventEmitter {
         description: trimmed,
         kind: 'implement',
         status: 'pending',
-        preferredProvider: null,
+        preferredProvider: 'antigravity',
         assignedConnectionId: null,
         assignedLabel: null,
         sessionId: null,
@@ -634,14 +635,15 @@ export class RunEngine extends EventEmitter {
       await updateRun(runId, { status: 'planning' });
       this.emit('run-updated');
 
+      const savedPlanner = run.plannerConnectionId ? await getConnectionById(run.plannerConnectionId) : null;
       const plannerConn = await this.providerManager.selectEligibleConnection(
         project,
-        null,
-        run.plannerConnectionId
+        'antigravity',
+        savedPlanner && !usesAntigravityRuntime(savedPlanner) ? null : run.plannerConnectionId
       );
       if (!plannerConn) {
         throw new Error(
-          'No eligible connected provider is available to build the plan. Check Connections and Project Allowed Providers.'
+          'Connect and authorize an Antigravity worker for this project to build the plan.'
         );
       }
 
@@ -667,17 +669,6 @@ export class RunEngine extends EventEmitter {
       if (signal.aborted) return;
 
       plan.compareDesigns = shouldCompareDesigns(project.acceptanceConfig.designComparison, plan, attachments);
-      if (plan.compareDesigns) {
-        const hasFrontend = plan.tasks.some((t) => t.kind === 'frontend');
-        for (const task of plan.tasks) {
-          if (
-            task.requiresEdit &&
-            (task.kind === 'frontend' || (!hasFrontend && !['backend', 'test', 'review', 'inspect'].includes(task.kind)))
-          ) {
-            task.preferredProvider = 'antigravity';
-          }
-        }
-      }
 
       for (const dropped of plan.droppedTasks) {
         await appendRunEvent({
@@ -815,9 +806,7 @@ export class RunEngine extends EventEmitter {
       }
 
       const latestRun = (await getRunById(runId))!;
-      const plannerProvider = latestRun.plannerConnectionId
-        ? (await getConnectionById(latestRun.plannerConnectionId))?.provider ?? 'codex'
-        : 'codex';
+      const planner = latestRun.plannerConnectionId ? await getConnectionById(latestRun.plannerConnectionId) : null;
       const tasks = await listTasksForRun(runId);
       const anyFailed = tasks.some((t) => t.status === 'failed');
       if (anyFailed) {
@@ -922,7 +911,7 @@ export class RunEngine extends EventEmitter {
           const decision = await this.requestApproval({
             runId,
             taskId: null,
-            provider: plannerProvider,
+            provider: planner && usesAntigravityRuntime(planner) ? planner.provider : 'antigravity',
             externalRequestId: crypto.randomUUID(),
             kind: 'command',
             title: `Run verification command: ${command}`,
@@ -1018,7 +1007,7 @@ export class RunEngine extends EventEmitter {
         description: spec.description,
         kind: 'repair',
         status: 'pending',
-        preferredProvider: null,
+        preferredProvider: 'antigravity',
         assignedConnectionId: null,
         assignedLabel: null,
         sessionId: null,
@@ -1136,14 +1125,13 @@ export class RunEngine extends EventEmitter {
           continue;
         }
 
-        const preferred = needsDesign || (!task.preferredProvider && project.acceptanceConfig.antigravityWorkers === 'managed_gemini')
-          ? 'antigravity' : task.preferredProvider;
         const route = task.routing ?? plan?.tasks.find((t) => t.key === task.taskKey)?.routing;
-        const conn = await this.providerManager.selectEligibleConnection(project, preferred, null, [...inFlightConnections.values()], route?.modelId);
+        const modelId = task.preferredProvider === 'codex' ? null : route?.modelId;
+        const conn = await this.providerManager.selectEligibleConnection(project, 'antigravity', null, [...inFlightConnections.values()], modelId);
         if (!conn) {
           await updateTask(task.id, {
             status: 'ready',
-            waitingReason: needsDesign ? 'Waiting for an authorized Antigravity implementation connection' : 'Waiting for an authorized available worker connection'
+            waitingReason: 'Waiting for an authorized Antigravity worker'
           });
           continue;
         }
@@ -1245,7 +1233,7 @@ export class RunEngine extends EventEmitter {
 
     const conn = await this.providerManager.selectEligibleConnection(
       input.project,
-      null,
+      'antigravity',
       input.connId
     );
     if (!conn) {
@@ -1310,9 +1298,9 @@ export class RunEngine extends EventEmitter {
       }
 
       let routing = input.task.routing ?? run.plan?.tasks.find(task => task.key === input.task.taskKey)?.routing;
-      if (!routing && (conn.provider === 'antigravity' || (conn.provider === 'managed_api' && conn.authMode !== 'openai-api'))) {
+      if (!routing || input.task.preferredProvider === 'codex') {
         routing = await routeAdditionalTask(this.providerManager, conn, input.task, worktreePath, input.signal);
-        await updateTask(input.task.id, { routing });
+        await updateTask(input.task.id, { routing, preferredProvider: 'antigravity' });
       }
       const taskPrompt = this.buildWorkerPrompt(run, input.task, input.attachments) +
         (input.design ? designHandoff(input.design) : '');

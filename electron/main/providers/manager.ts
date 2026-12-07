@@ -11,6 +11,7 @@ import type {
   ProviderType
 } from '../../shared/types';
 import { redactSecrets } from '../../shared/redactor';
+import { isRepositoryWorker, usesAntigravityRuntime } from '../../shared/provider-roles';
 import {
   changeConnectionSessions,
   defaultTeamOwner,
@@ -31,7 +32,7 @@ import {
 import {
   inspectCodexConnection,
   logoutCodex,
-  runCodexTask,
+  runCodexDesignPreview,
   startCodexLogin
 } from './codex-app-server';
 import { discoverBinaries } from './discovery';
@@ -46,6 +47,7 @@ interface ActiveLoginSession {
 }
 
 export interface RunWorkerInput {
+  purpose?: 'design-preview';
   routing?: TaskRouting;
   slotAlreadyReserved?: boolean;
   worktreePath: string;
@@ -318,22 +320,14 @@ export class ProviderManager extends EventEmitter {
     const all = (await listConnections()).filter(
       (c) => c.ownerMachine === defaultTeamOwner()
     );
-    if (explicitConnectionId) {
-      const exact = all.find((c) => c.id === explicitConnectionId);
-      if (!exact) return null;
-      if (!this.isConnectionEligibleForProject(exact, project)) return null;
-      return exact;
-    }
-
     const eligible = all.filter((conn) => {
       if (!this.isConnectionEligibleForProject(conn, project)) return false;
-      if (modelId && (conn.provider === 'antigravity' || conn.authMode === 'gemini-api') && !conn.availableModels.some(m => m.id === modelId)) return false;
-      if (preferredProvider === 'antigravity' && project.acceptanceConfig.antigravityWorkers === 'managed_gemini') {
-        return project.allowedProviders.includes('antigravity') && conn.provider === 'managed_api' && conn.authMode === 'gemini-api';
-      }
-      if (preferredProvider && conn.provider !== preferredProvider) return false;
-      return true;
+      if (preferredProvider === 'codex') return conn.provider === 'codex';
+      if (preferredProvider === 'managed_api' && conn.provider !== 'managed_api') return false;
+      return isRepositoryWorker(project, conn) &&
+        (!modelId || conn.availableModels.some(m => m.id === modelId));
     });
+    if (explicitConnectionId) return eligible.find(c => c.id === explicitConnectionId) ?? null;
 
     if (eligible.length === 0) return null;
 
@@ -400,6 +394,15 @@ export class ProviderManager extends EventEmitter {
     input.abortSignal.throwIfAborted();
     const freshConn = await getConnectionById(conn.id);
     if (!freshConn || freshConn.status !== 'connected') throw new Error('Provider connection is no longer ready.');
+    const isDesignPreview = input.purpose === 'design-preview';
+    if (isDesignPreview) {
+      if (freshConn.provider !== 'codex' || input.requiresEdit || input.ownedFiles.length || input.readOnlyAttachments.length) {
+        throw new Error('Codex design previews require a read-only session without repository files.');
+      }
+    } else if (!usesAntigravityRuntime(freshConn)) {
+      throw new Error('Only Antigravity can plan or execute repository tasks.');
+    }
+    conn = freshConn;
     if (!input.slotAlreadyReserved) {
       while (!(await reserveWorkerSlot(conn.id, defaultTeamOwner(), settings.maxParallelTasks))) {
         await delay(250, undefined, { signal: input.abortSignal });
@@ -408,16 +411,13 @@ export class ProviderManager extends EventEmitter {
     }
 
     let envOverrides = localProviderCredentials(freshConn.authMode);
-    let targetRuntime: 'antigravity' | 'codex' =
-      conn.provider === 'antigravity' ? 'antigravity' : 'codex';
 
     try {
       if (conn.provider === 'managed_api') {
         envOverrides = await loadManagedCapacityEnv(freshConn);
-        targetRuntime = conn.authMode === 'openai-api' ? 'codex' : 'antigravity';
       }
       input.abortSignal.throwIfAborted();
-      if (targetRuntime === 'antigravity') {
+      if (!isDesignPreview) {
         const bin = conn.binaryPath || binaries.antigravity;
         if (!bin) {
           throw new Error('Antigravity CLI (agy) binary is missing or unconfigured.');
@@ -469,30 +469,16 @@ export class ProviderManager extends EventEmitter {
           throw new Error('Codex CLI (codex) binary is missing or unconfigured.');
         }
 
-        const handle = runCodexTask({
+        const handle = runCodexDesignPreview({
           binaryPath: bin,
           worktreePath: input.worktreePath,
           prompt: input.prompt,
           model: conn.selectedModel,
           effort: input.routing?.effort ?? null,
-          readOnlyTask: !input.requiresEdit,
           outputSchema: input.outputSchema,
           images: input.images,
-          settings,
           envOverrides,
-          onStreamChunk: (chunk) => input.onLog('info', chunk),
-          onApproval: async (req) => {
-            const decision = await input.onApprovalRequired({
-              externalRequestId: req.externalRequestId,
-              kind: req.kind,
-              title: req.title,
-              details: req.details
-            });
-            return {
-              approved: Boolean(decision.approved),
-              answers: decision.answers as Record<string, { answers: string[] }> | undefined
-            };
-          }
+          onStreamChunk: (chunk) => input.onLog('info', chunk)
         });
 
         const onAbort = () => {

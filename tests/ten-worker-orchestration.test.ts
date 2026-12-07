@@ -28,6 +28,11 @@ import { ProviderManager } from '../electron/main/providers/manager';
 import { generateStitchDesign, getStitchKey } from '../electron/main/providers/stitch';
 import type { ProjectRecord, ProviderConnection, RunPlan } from '../electron/shared/types';
 
+vi.mock('../electron/shared/design', async original => ({
+  ...await original<typeof import('../electron/shared/design')>(),
+  designChoiceWindowMs: 50
+}));
+
 vi.mock('../electron/main/providers/stitch', async (original) => ({
   ...(await original<typeof import('../electron/main/providers/stitch')>()),
   generateStitchDesign: vi.fn(),
@@ -139,7 +144,7 @@ describe('10-worker scaling, contract-first design parallelism, leases, and Git 
       provider: 'codex',
       authMode: 'apiKey',
       accountIdentity: `codex-${codexId}`,
-      displayLabel: 'Codex Backend & Design',
+      displayLabel: 'Codex Design',
       ownerMachine: owner,
       planTier: 'apiKey',
       status: 'connected',
@@ -277,8 +282,15 @@ describe('10-worker scaling, contract-first design parallelism, leases, and Git 
     let uiStartedBeforeDesignResolved = false;
 
     vi.spyOn(manager, 'runTaskWithConnection').mockImplementation(async (conn, input) => {
+      if (input.purpose === 'design-preview') {
+        expect(conn.id).toBe(codexId);
+        expect(input.requiresEdit).toBe(false);
+        expect(input.worktreePath).not.toBe(repo);
+      } else {
+        expect(conn.id).toBe(geminiPoolId);
+      }
       if (input.prompt.startsWith('You are the Sudhi AI Planner')) {
-        return { outputText: JSON.stringify(plan), sessionId: 's-plan', acceptedModel: 'gpt-5-codex', acceptedEffort: 'low' };
+        return { outputText: JSON.stringify(plan), sessionId: 's-plan', acceptedModel: 'gemini-pro', acceptedEffort: 'low' };
       }
       if (input.prompt.startsWith('Choose the least expensive model')) {
         return {
@@ -378,6 +390,8 @@ describe('10-worker scaling, contract-first design parallelism, leases, and Git 
 
     const completedTasks = await listTasksForRun(run.id);
     expect(completedTasks).toHaveLength(15);
+    expect((await getRunById(run.id))?.plannerConnectionId).toBe(geminiPoolId);
+    expect(completedTasks.every(t => t.assignedConnectionId === geminiPoolId && t.preferredProvider === 'antigravity')).toBe(true);
     expect(completedTasks.every((t) => t.status === 'completed')).toBe(true);
     expect(completedTasks.every((t) => Boolean(t.acceptedModel && t.acceptedEffort))).toBe(true);
 

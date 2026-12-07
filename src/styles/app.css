@@ -436,6 +436,9 @@ button {
 .design-options h4 { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0 8px; }
 .design-options img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; }
 .design-options details { color: var(--text-secondary); }
+.split-preview > .design-card { grid-column: 1 / -1; }
+.design-choice { width: 100%; display: grid; gap: 8px; padding: 6px 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.design-choice:hover, .design-choice:focus-visible { border-color: currentColor; }
 
 /* n8n-inspired live dotted workflow canvas & launch studio */
 .wf-status-strip {

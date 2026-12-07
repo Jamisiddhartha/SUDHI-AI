@@ -63,7 +63,7 @@ export const TaskFlowPane: React.FC<{
           <div className="section-label">Design workflow</div>
           <div>Google Stitch + OpenAI Codex</div>
           <ArrowDown size={14} aria-hidden="true" />
-          <div>Compare both previews</div>
+          <div>Choose a preview within one minute, or let Antigravity decide</div>
           <ArrowDown size={14} aria-hidden="true" />
           <div>Antigravity implements the selected design</div>
         </section>}

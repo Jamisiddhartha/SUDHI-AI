@@ -1,4 +1,5 @@
 export type Designer = 'stitch' | 'codex';
+export const designChoiceWindowMs = 60_000;
 
 export type StitchErrorKind =
   | 'rate_limit'
@@ -21,6 +22,7 @@ export type DesignScores = Record<(typeof designCriteria)[number], number>;
 
 export interface DesignDecision {
   winner: Designer;
+  selectedBy?: 'user' | 'antigravity';
   mode?: 'comparison' | 'single_design';
   note?: string;
   scores: Partial<Record<Designer, DesignScores>>;
@@ -28,6 +30,7 @@ export interface DesignDecision {
 }
 
 export interface DesignReview {
+  choiceDeadline: string | null;
   stitch: string | null;
   stitchMobile?: string | null;
   codex: string | null;

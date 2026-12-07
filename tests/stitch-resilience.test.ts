@@ -30,6 +30,11 @@ import {
 } from '../electron/main/providers/stitch';
 import type { RunPlan } from '../electron/shared/types';
 
+vi.mock('../electron/shared/design', async original => ({
+  ...await original<typeof import('../electron/shared/design')>(),
+  designChoiceWindowMs: 50
+}));
+
 vi.mock('../electron/main/providers/stitch', async (original) => ({
   ...(await original<typeof import('../electron/main/providers/stitch')>()),
   generateStitchDesign: vi.fn(),

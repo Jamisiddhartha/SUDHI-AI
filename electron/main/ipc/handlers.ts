@@ -14,6 +14,7 @@ import type {
   WorkspaceSnapshot
 } from '../../shared/types';
 import { redactSecrets, scanUnifiedDiffForSecrets } from '../../shared/redactor';
+import { isRepositoryWorker } from '../../shared/provider-roles';
 import { loadDesktopDatabase, saveDesktopDatabase } from '../config/desktop-database';
 import { runMigrations } from '../db/migrate';
 import { checkDatabaseHealth, connectDatabasePool } from '../db/pool';
@@ -62,7 +63,8 @@ import {
   saveStitchApiKeyAccount,
   saveStitchOAuthAppConfig
 } from '../providers/stitch-oauth';
-import { getDesignReview } from '../db/designs';
+import { chooseDesign, getDesignReview } from '../db/designs';
+import type { Designer } from '../../shared/design';
 import { discoverBinaries } from '../providers/discovery';
 import type { ProviderManager } from '../providers/manager';
 import { assertAttachmentOutsideOrReadOnly } from '../security/policy';
@@ -111,16 +113,17 @@ function computeProjectReadiness(
   const eligibleWorkers = connections.filter(
     (c) =>
       c.status === 'connected' &&
-      project.allowedProviders.includes(c.provider) &&
+      c.ownerMachine === defaultTeamOwner() &&
+      isRepositoryWorker(project, c) &&
       (c.permittedProjectIds === null || c.permittedProjectIds.includes(project.id)) &&
       (c.provider !== 'managed_api' || c.spendingLimitUsd === null || c.spentUsd < c.spendingLimitUsd)
   );
-  if (project.allowedProviders.length === 0) {
+  if (!project.allowedProviders.some(p => p === 'antigravity' || p === 'managed_api')) {
     issues.push({
       code: 'no_authorized_worker',
       severity: 'blocker',
       title: 'No providers enabled for this project',
-      detail: 'Authorize Antigravity CLI, Codex, or project-billed API workers for this project.',
+      detail: 'Authorize Antigravity to plan and implement repository changes in Project Settings.',
       fixAction: 'open_project_settings',
       fixLabel: 'Authorize Providers'
     });
@@ -130,7 +133,7 @@ function computeProjectReadiness(
       severity: 'blocker',
       title: 'No authorized worker connected',
       detail:
-        'Connect at least one authorized personal account or project API worker in Workers before starting.',
+        'Connect an Antigravity worker matching this project’s implementation settings.',
       fixAction: 'open_workers',
       fixLabel: 'Configure Workers'
     });
@@ -247,6 +250,10 @@ export function registerIpcHandlers(deps: {
     const run = await getRunById(runId);
     if (!run || run.projectId !== deps.state.activeProjectId) throw new Error('Select the project to review its designs.');
     return getDesignReview(runId);
+  });
+  handle('sudhi:choose-design', async (_event, runId: string, winner: Designer) => {
+    if (!deps.state.activeProjectId) throw new Error('Select the project to choose its design.');
+    return chooseDesign(runId, deps.state.activeProjectId, defaultTeamOwner(), winner);
   });
   const buildSnapshot = async (): Promise<WorkspaceSnapshot> => {
     const envCfg = loadDesktopDatabase(deps.state.envDir);

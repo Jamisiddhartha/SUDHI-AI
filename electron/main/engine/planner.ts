@@ -6,6 +6,7 @@ import type {
   RunPlan
 } from '../../shared/types';
 import { RunPlanSchema, TaskRoutingSchema } from '../../shared/types';
+import { isRepositoryWorker } from '../../shared/provider-roles';
 import type { TaskRecord, TaskRouting } from '../../shared/types';
 import { defaultTeamOwner, listConnections } from '../db/repositories';
 import type { ProviderManager } from '../providers/manager';
@@ -84,10 +85,7 @@ const RUN_PLAN_JSON_SCHEMA: Record<string, unknown> = {
           },
           routing: routingSchema,
           preferredProvider: {
-            anyOf: [
-              { type: 'string', enum: ['antigravity', 'codex', 'managed_api'] },
-              { type: 'null' }
-            ]
+            type: 'string', enum: ['antigravity']
           },
           requiresEdit: { type: 'boolean' },
           ownedFiles: { type: 'array', items: { type: 'string' } },
@@ -220,9 +218,8 @@ export async function generateDynamicRunPlan(input: {
 }): Promise<RunPlan> {
   const attachmentText = buildAttachmentContextForPrompt(input.attachments);
   const connections = await listConnections();
-  const managed = input.project.acceptanceConfig.antigravityWorkers === 'managed_gemini';
   const routeCatalog = connections.filter(c => c.ownerMachine === defaultTeamOwner() &&
-    (managed ? c.provider === 'managed_api' && c.authMode === 'gemini-api' : c.provider === 'antigravity') &&
+    isRepositoryWorker(input.project, c) &&
     input.providerManager.isConnectionEligibleForProject(c, input.project)).flatMap(c => c.availableModels);
   const plannerPrompt = `You are the Sudhi AI Planner.
 Inspect the repository context below and produce a strictly valid JSON execution plan for the user's request.
@@ -231,13 +228,13 @@ Rules:
 1. Do NOT modify any files during planning.
 2. Only split work into parallel tasks when tasks are genuinely independent (for example, UI vs API vs tests, or independent screens). A simple focused change (like a bug fix or typo) MUST produce a single focused task.
 3. Never split tasks based on how many accounts are connected.
-4. Only assign "preferredProvider" to providers in this project's allowed list: ${JSON.stringify(input.project.allowedProviders)} (or null to let scheduler pick).
+4. Set "preferredProvider" to "antigravity" for every task, including inspection, tests, and repairs.
 5. Every task with "requiresEdit": true MUST list the exact relative file or directory paths it may modify in "ownedFiles" so the scheduler can isolate edits and serialize overlapping files.
 6. If inspection shows existing APIs/components already cover part of the request, omit unnecessary work and document it in "droppedTasks".
 7. Any read-only attachments MUST stay outside the repository; do not plan tasks that copy external design files into git unless explicitly requested.
 8. Include concrete "verificationCommands" from the repo's scripts (e.g., build/typecheck/test) if applicable, and "browserChecks" only if a preview URL or web UI check applies.
 9. Set compareDesigns to true when this request needs a new or redesigned user-facing interface. For backend-only work, bug fixes that preserve layout, or implementation of an already approved design, set it to false.
-10. For every task fill routing. ${routingInstructions} Antigravity catalog: ${JSON.stringify(routeCatalog)}. For other providers use null for modelId.
+10. For every task fill routing. ${routingInstructions} Antigravity catalog: ${JSON.stringify(routeCatalog)}.
 11. Return ONLY raw JSON matching the required schema (no prose outside JSON).
 
 Required JSON shape:
@@ -251,7 +248,7 @@ Required JSON shape:
     "description": string,
     "kind": "inspect" | "implement" | "backend" | "frontend" | "test" | "review" | "repair",
     "routing": {"modelId": string | null, "effort": "low" | "medium" | "high" | "xhigh" | "max", "reason": string},
-    "preferredProvider": "antigravity" | "codex" | "managed_api" | null,
+    "preferredProvider": "antigravity",
     "requiresEdit": boolean,
     "ownedFiles": string[],
     "dependencies": string[],
@@ -318,6 +315,7 @@ ${input.prompt}`;
     throw new Error('The planner omitted its design decision. Resume to request a complete plan.');
   }
   for (const task of validated.data.tasks) {
+    task.preferredProvider = 'antigravity';
     if (!task.routing) throw new Error('The planner omitted model routing for ' + task.key + '. Resume to replan.');
     if (task.routing.modelId && !routeCatalog.some(m => m.id === task.routing!.modelId)) throw new Error('The planner selected an unlisted model for ' + task.key);
   }

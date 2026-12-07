@@ -7,6 +7,7 @@ import type {
   StitchErrorKind
 } from '../../shared/design';
 import { getPool } from './pool';
+import { designChoiceWindowMs } from '../../shared/design';
 
 export interface DesignRow {
   run_id: string;
@@ -15,6 +16,7 @@ export interface DesignRow {
   stitch_candidate: DesignCandidate | null;
   codex_candidate: DesignCandidate | null;
   decision: DesignDecision | null;
+  choice_deadline: Date | string | null;
   wait_reason: string | null;
   attempt_count: number;
   next_retry_at: Date | string | null;
@@ -45,6 +47,7 @@ export async function getDesignReview(runId: string): Promise<DesignReview | nul
   const row = await getDesign(runId);
   if (!row) return null;
   return {
+    choiceDeadline: toIso(row.choice_deadline),
     stitch: row.stitch_candidate?.screenshot ?? null,
     stitchMobile: row.stitch_candidate?.mobileScreenshot ?? null,
     codex: row.codex_candidate?.screenshot ?? null,
@@ -96,16 +99,47 @@ export async function saveCandidate(
   ]);
 }
 
-export async function saveDecision(runId: string, decision: DesignDecision): Promise<void> {
+export async function openDesignChoice(runId: string): Promise<void> {
   await getPool().query(
     `UPDATE run_designs
-     SET decision = $2::jsonb,
-         wait_reason = NULL,
-         next_retry_at = NULL,
-         last_error_kind = NULL
-     WHERE run_id = $1`,
+     SET choice_deadline = clock_timestamp() + $2 * interval '1 millisecond'
+     WHERE run_id = $1 AND choice_deadline IS NULL AND decision IS NULL
+       AND stitch_candidate IS NOT NULL AND codex_candidate IS NOT NULL`,
+    [runId, designChoiceWindowMs]
+  );
+}
+
+export async function readDesignChoice(runId: string) {
+  const { rows } = await getPool().query<{ decision: DesignDecision | null; remaining_ms: number }>(
+    `SELECT decision, greatest(0, ceil(extract(epoch FROM choice_deadline - clock_timestamp()) * 1000))::int AS remaining_ms
+     FROM run_designs WHERE run_id = $1 AND choice_deadline IS NOT NULL FOR UPDATE`,
+    [runId]
+  );
+  if (!rows[0]) throw new Error('The design selection window is unavailable.');
+  return rows[0];
+}
+
+export async function chooseDesign(runId: string, projectId: string, ownerMachine: string, winner: Designer) {
+  if (winner !== 'stitch' && winner !== 'codex') throw new Error('Unknown design provider.');
+  const decision: DesignDecision = { winner, selectedBy: 'user', mode: 'comparison', scores: {}, reasons: {} };
+  const result = await getPool().query(
+    `UPDATE run_designs d SET decision = $2::jsonb FROM runs r
+     WHERE d.run_id = $1 AND r.id = d.run_id AND r.project_id = $3 AND r.owner_machine = $4
+       AND r.status = 'running' AND d.decision IS NULL AND d.choice_deadline > clock_timestamp()`,
+    [runId, JSON.stringify(decision), projectId, ownerMachine]
+  );
+  if (!result.rowCount) throw new Error('This run is no longer accepting a design choice.');
+  return decision;
+}
+
+export async function saveAutomaticDecision(runId: string, decision: DesignDecision): Promise<DesignDecision> {
+  const { rows } = await getPool().query<{ decision: DesignDecision }>(
+    `UPDATE run_designs SET decision = COALESCE(decision, $2::jsonb)
+     WHERE run_id = $1 AND choice_deadline <= clock_timestamp() RETURNING decision`,
     [runId, JSON.stringify(decision)]
   );
+  if (!rows[0]) throw new Error('The design selection window is still open.');
+  return rows[0].decision;
 }
 
 export async function saveDesignWaitState(

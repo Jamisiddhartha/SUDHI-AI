@@ -24,7 +24,6 @@ import {
   removeWorktreeAndBranch,
   runGit
 } from '../electron/main/git/git-service';
-import { inspectCodexConnection } from '../electron/main/providers/codex-app-server';
 import { inspectAntigravityConnection } from '../electron/main/providers/antigravity-acp';
 import { discoverBinaries } from '../electron/main/providers/discovery';
 import { ProviderManager } from '../electron/main/providers/manager';
@@ -33,7 +32,7 @@ import { scanUnifiedDiffForSecrets } from '../electron/shared/redactor';
 const createdProjectIds: string[] = [];
 const createdConnIds: string[] = [];
 const tempDirs: string[] = [];
-const provider = process.env.SUDHI_LIVE_PROVIDER === 'antigravity' ? 'antigravity' : 'codex';
+const provider = 'antigravity';
 
 beforeAll(async () => {
   const env = loadDatabaseEnv(process.cwd());
@@ -69,8 +68,7 @@ describe('Live End-to-End RunEngine execution', () => {
     }
 
     const connId = `e2e-${provider}-${Date.now()}`;
-    const inspect = provider === 'antigravity' ? inspectAntigravityConnection : inspectCodexConnection;
-    const liveConn = await inspect(binary, {
+    const liveConn = await inspectAntigravityConnection(binary, {
       id: connId,
       ownerMachine: defaultTeamOwner()
     });

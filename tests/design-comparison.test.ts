@@ -5,7 +5,7 @@ import os from 'node:os';
 import { expect, it, vi } from 'vitest';
 import { decideDesign, renderDesign, shouldCompareDesigns } from '../electron/main/engine/design';
 import { trustedStitchAsset, generateStitchDesign, getStitchKey } from '../electron/main/providers/stitch';
-import { getDesignReview } from '../electron/main/db/designs';
+import { chooseDesign, getDesignReview, openDesignChoice } from '../electron/main/db/designs';
 import { RunEngine } from '../electron/main/engine/scheduler';
 import { loadDatabaseEnv } from '../electron/main/config/env';
 import { closeDatabasePool, connectDatabasePool, getPool } from '../electron/main/db/pool';
@@ -32,7 +32,7 @@ it('uses project authorization, request intent, and supplied designs', () => {
   expect(shouldCompareDesigns(undefined, plan, [])).toBe(false);
   expect(shouldCompareDesigns('auto', { ...plan, compareDesigns: false }, [])).toBe(false);
   expect(shouldCompareDesigns('auto', plan, [])).toBe(true);
-  expect(shouldCompareDesigns('always', { ...plan, compareDesigns: false }, [])).toBe(true);
+  expect(shouldCompareDesigns('always', { ...plan, compareDesigns: false }, [])).toBe(false);
   expect(shouldCompareDesigns('always', plan, [{ mediaType: 'image/png' } as ProjectAttachment])).toBe(false);
 });
 
@@ -49,7 +49,7 @@ it('limits asset requests to Google HTTPS download hosts', () => {
     'https://test@storage.googleapis.com/file']) expect(() => trustedStitchAsset(url)).toThrow();
 });
 
-it('saves the successful design, resumes, compares real screenshots, and dispatches only the winner to Antigravity', async () => {
+it.each(['user', 'antigravity'] as const)('resumes with both previews and dispatches only the design selected by %s', async (selectedBy) => {
   const config = loadDatabaseEnv(process.cwd());
   await runMigrations(await connectDatabasePool(config.databaseUrl!));
   const repo = await mkdtemp(path.join(os.tmpdir(), 'sudhi-design-test-'));
@@ -96,13 +96,15 @@ it('saves the successful design, resumes, compares real screenshots, and dispatc
       if (input.prompt.startsWith('You are the Sudhi AI Planner')) outputText = JSON.stringify(plan);
       else if (input.requiresEdit) {
         expect(conn.provider).toBe('antigravity');
-        expect(input.prompt).toContain('Stitch proposal');
-        expect(input.prompt).not.toContain('Second proposal');
-        expect(input.images).toEqual([screenshot]);
+        const choseCodex = selectedBy === 'user';
+        expect(input.prompt).toContain(choseCodex ? 'Second proposal' : 'Stitch proposal');
+        expect(input.prompt).not.toContain(choseCodex ? 'Stitch proposal' : 'Second proposal');
+        expect(input.images).toEqual([choseCodex ? (await getDesignReview(runId))?.codex : screenshot]);
         await writeFile(path.join(input.worktreePath,'index.html'), '<h1>Implemented draft screen</h1>');
         edited++;
         outputText = 'Implemented intake.';
       } else if (input.images) {
+        expect(conn.provider).toBe('antigravity');
         expect(input.images.length).toBe(2);
         const first = input.images[0] === screenshot;
         outputText = JSON.stringify({ A: scores(first ? 9 : 7, 'Visible save action'),
@@ -127,13 +129,27 @@ it('saves the successful design, resumes, compares real screenshots, and dispatc
     };
     expect((await wait()).errorMessage).toContain('Temporary Stitch failure');
     expect((await getDesignReview(run.id))?.codex).toMatch(/^data:image\/jpeg/);
+    expect((await getDesignReview(run.id))?.choiceDeadline).toBeNull();
     expect(edited).toBe(0);
     await engine.resumeRun(run.id);
+    await vi.waitFor(async () => expect((await getDesignReview(run.id))?.choiceDeadline).toBeTruthy(), { timeout: 30000 });
+    const deadline = (await getDesignReview(run.id))!.choiceDeadline!;
+    expect(Date.parse(deadline) - Date.now()).toBeGreaterThan(55_000);
+    expect(Date.parse(deadline) - Date.now()).toBeLessThanOrEqual(60_000);
+    await openDesignChoice(run.id);
+    expect((await getDesignReview(run.id))?.choiceDeadline).toBe(deadline);
+    expect([graded, edited]).toEqual([0, 0]);
+    if (selectedBy === 'user') {
+      await chooseDesign(run.id, projectId, defaultTeamOwner(), 'codex');
+    } else {
+      await getPool().query("UPDATE run_designs SET choice_deadline = now() - interval '1 second' WHERE run_id = $1", [run.id]);
+    }
+    await expect(chooseDesign(run.id, projectId, defaultTeamOwner(), 'stitch')).rejects.toThrow('no longer accepting');
     const result = await wait();
     expect(result.errorMessage).toBeNull();
     expect(result.status).toBe('ready_for_review');
-    expect((await getDesignReview(run.id))?.decision?.winner).toBe('stitch');
-    expect([generated, graded, edited]).toEqual([1,1,1]);
+    expect((await getDesignReview(run.id))?.decision).toMatchObject({ selectedBy, winner: selectedBy === 'user' ? 'codex' : 'stitch' });
+    expect([generated, graded, edited]).toEqual([1, selectedBy === 'user' ? 0 : 1, 1]);
     expect(await readFile(path.join(repo,'index.html'),'utf8')).toBe('<h1>Original app</h1>');
     expect(result.combinedDiff).not.toContain('Stitch proposal');
   } finally {
