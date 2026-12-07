@@ -52,6 +52,16 @@ import {
   removeWorktreeAndBranch
 } from '../git/git-service';
 import { hasStitchKey, setStitchKey } from '../providers/stitch';
+import {
+  cancelPendingStitchLogin,
+  connectStitchWithOAuth,
+  deleteStitchAccount,
+  getStitchAccountById,
+  getStitchOAuthAppInfo,
+  listStitchAccounts,
+  saveStitchApiKeyAccount,
+  saveStitchOAuthAppConfig
+} from '../providers/stitch-oauth';
 import { getDesignReview } from '../db/designs';
 import { discoverBinaries } from '../providers/discovery';
 import type { ProviderManager } from '../providers/manager';
@@ -172,6 +182,67 @@ export function registerIpcHandlers(deps: {
     }
     broadcast();
   });
+  handle(
+    'sudhi:stitch-oauth-app',
+    async (_evt, input: { clientId: string; clientSecret?: string | null }) => {
+      await saveStitchOAuthAppConfig(input);
+      broadcast();
+      return buildSnapshot();
+    }
+  );
+  handle(
+    'sudhi:stitch-connect-oauth',
+    async (
+      _evt,
+      input: {
+        accountId?: string;
+        gcpProjectId?: string;
+        displayLabel?: string;
+        loginHint?: string | null;
+      }
+    ) => {
+      const account = await connectStitchWithOAuth(input);
+      await deps.runEngine.resumeRunsWaitingForStitchAccount(account.id);
+      broadcast();
+      return { snapshot: await buildSnapshot(), account };
+    }
+  );
+  handle('sudhi:stitch-cancel-oauth', async () => {
+    cancelPendingStitchLogin();
+    return buildSnapshot();
+  });
+  handle(
+    'sudhi:stitch-connect-apikey',
+    async (
+      _evt,
+      input: {
+        id?: string;
+        displayLabel: string;
+        apiKey: string;
+        gcpProjectId?: string | null;
+      }
+    ) => {
+      const account = await saveStitchApiKeyAccount(input);
+      await deps.runEngine.resumeRunsWaitingForStitchAccount(account.id);
+      broadcast();
+      return { snapshot: await buildSnapshot(), account };
+    }
+  );
+  handle('sudhi:stitch-remove-account', async (_evt, accountId: string) => {
+    const existing = await getStitchAccountById(accountId);
+    if (!existing) return buildSnapshot();
+    const allProjects = await listProjects();
+    for (const proj of allProjects) {
+      if (proj.acceptanceConfig.stitchAccountId === accountId) {
+        await updateProjectConfig(proj.id, {
+          acceptanceConfig: { ...proj.acceptanceConfig, stitchAccountId: null }
+        });
+      }
+    }
+    await deleteStitchAccount(accountId);
+    broadcast();
+    return buildSnapshot();
+  });
   handle('sudhi:design-review', async (event, runId: string) => {
     const run = await getRunById(runId);
     if (!run || run.projectId !== deps.state.activeProjectId) throw new Error('Select the project to review its designs.');
@@ -225,6 +296,8 @@ export function registerIpcHandlers(deps: {
     if (activeProject) deps.state.activeProjectId = activeProject.id;
 
     const connections = await listConnections();
+    const stitchAccounts = await listStitchAccounts().catch(() => []);
+    const stitchOAuthApp = await getStitchOAuthAppInfo().catch(() => null);
     const teamSummary = computeTeamBoardSummary(connections);
 
     if (!activeProject) {
@@ -239,6 +312,8 @@ export function registerIpcHandlers(deps: {
         inspection: null,
         readiness: null,
         connections,
+        stitchAccounts,
+        stitchOAuthApp,
         teamSummary,
         runs: [],
         activeRun: null,
@@ -284,6 +359,8 @@ export function registerIpcHandlers(deps: {
       inspection,
       readiness,
       connections,
+      stitchAccounts,
+      stitchOAuthApp,
       teamSummary,
       runs,
       activeRun,

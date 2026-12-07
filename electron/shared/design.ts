@@ -38,6 +38,8 @@ export interface DesignReview {
   nextRetryAt: string | null;
   lastErrorKind: StitchErrorKind | null;
   designMode: DesignFallbackPolicy;
+  stitchAccountId?: string | null;
+  projectName?: string | null;
 }
 
 export function designScore(scores: DesignScores): number {

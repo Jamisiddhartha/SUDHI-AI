@@ -11,6 +11,7 @@ export interface AcpSession {
   sessionId: string;
   configOptions?: Option[];
   models?: { currentModelId?: string; availableModels?: Array<{ modelId: string; name: string }> };
+  _meta?: { antigravity?: { tier?: { name?: string; id?: string } } };
 }
 
 function choices(option: Option): string[] {

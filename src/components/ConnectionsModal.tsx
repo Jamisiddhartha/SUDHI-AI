@@ -158,7 +158,7 @@ export const ConnectionsModal: React.FC<{
               </div>
             );
           })()}
-          <StitchConnection />
+          <StitchConnection snapshot={snapshot} />
           {err && <div className="error-banner">{err}</div>}
 
           {codexChallenge && (
@@ -287,8 +287,14 @@ export const ConnectionsModal: React.FC<{
                           </span>
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
-                          Identity: <strong>{c.accountIdentity ?? 'Unverified identity'}</strong> ·
-                          Plan: {c.planTier ?? 'Unavailable'} · Owner: {c.ownerMachine}
+                          Identity:{' '}
+                          <strong>
+                            {c.accountIdentity ??
+                              (c.provider === 'antigravity' && c.status === 'connected'
+                                ? 'Active Google CLI session (email hidden by agy)'
+                                : 'Unverified identity')}
+                          </strong>{' '}
+                          · Plan: {c.planTier ?? 'Unavailable'} · Owner: {c.ownerMachine}
                           {c.rateLimitResetAt && (
                             <> · Next quota reset: {new Date(c.rateLimitResetAt).toLocaleString()}</>
                           )}

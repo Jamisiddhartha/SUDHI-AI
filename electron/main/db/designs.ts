@@ -20,6 +20,8 @@ export interface DesignRow {
   next_retry_at: Date | string | null;
   last_error_kind: StitchErrorKind | null;
   design_mode: DesignFallbackPolicy;
+  stitch_account_id?: string | null;
+  project_name?: string | null;
 }
 
 function toIso(value: Date | string | null | undefined): string | null {
@@ -28,7 +30,14 @@ function toIso(value: Date | string | null | undefined): string | null {
 }
 
 export async function getDesign(runId: string): Promise<DesignRow | null> {
-  const result = await getPool().query<DesignRow>('SELECT * FROM run_designs WHERE run_id = $1', [runId]);
+  const result = await getPool().query<DesignRow>(
+    `SELECT rd.*, p.name AS project_name
+     FROM run_designs rd
+     JOIN runs r ON r.id = rd.run_id
+     JOIN projects p ON p.id = r.project_id
+     WHERE rd.run_id = $1`,
+    [runId]
+  );
   return result.rows[0] ?? null;
 }
 
@@ -45,19 +54,24 @@ export async function getDesignReview(runId: string): Promise<DesignReview | nul
     attemptCount: Number(row.attempt_count ?? 0),
     nextRetryAt: toIso(row.next_retry_at),
     lastErrorKind: row.last_error_kind ?? null,
-    designMode: (row.design_mode as DesignFallbackPolicy) ?? 'wait_for_both'
+    designMode: (row.design_mode as DesignFallbackPolicy) ?? 'wait_for_both',
+    stitchAccountId: row.stitch_account_id ?? null,
+    projectName: row.project_name ?? null
   };
 }
 
 export async function beginDesign(
   runId: string,
-  designMode: DesignFallbackPolicy = 'wait_for_both'
+  designMode: DesignFallbackPolicy = 'wait_for_both',
+  stitchAccountId?: string | null
 ): Promise<void> {
   await getPool().query(
-    `INSERT INTO run_designs (run_id, design_mode)
-     VALUES ($1, $2)
-     ON CONFLICT (run_id) DO UPDATE SET design_mode = EXCLUDED.design_mode`,
-    [runId, designMode]
+    `INSERT INTO run_designs (run_id, design_mode, stitch_account_id)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (run_id) DO UPDATE SET
+       design_mode = EXCLUDED.design_mode,
+       stitch_account_id = COALESCE(EXCLUDED.stitch_account_id, run_designs.stitch_account_id)`,
+    [runId, designMode, stitchAccountId ?? null]
   );
 }
 
@@ -125,12 +139,13 @@ export async function clearDesignWaitState(runId: string): Promise<void> {
   );
 }
 
-export async function listWaitingDesignRuns(ownerMachine: string): Promise<
+export async function listWaitingDesignRuns(ownerMachine: string, accountId?: string | null): Promise<
   Array<{
     runId: string;
     lastErrorKind: StitchErrorKind | null;
     nextRetryAt: string | null;
     attemptCount: number;
+    stitchAccountId: string | null;
   }>
 > {
   const res = await getPool().query<{
@@ -138,19 +153,22 @@ export async function listWaitingDesignRuns(ownerMachine: string): Promise<
     last_error_kind: StitchErrorKind | null;
     next_retry_at: Date | string | null;
     attempt_count: number;
+    stitch_account_id: string | null;
   }>(
-    `SELECT rd.run_id, rd.last_error_kind, rd.next_retry_at, rd.attempt_count
+    `SELECT rd.run_id, rd.last_error_kind, rd.next_retry_at, rd.attempt_count, rd.stitch_account_id
      FROM run_designs rd
      JOIN runs r ON r.id = rd.run_id
      WHERE r.status = 'waiting'
        AND r.owner_machine = $1
+       AND ($2::text IS NULL OR rd.stitch_account_id = $2)
      ORDER BY r.created_at ASC`,
-    [ownerMachine]
+    [ownerMachine, accountId ?? null]
   );
   return res.rows.map((r) => ({
     runId: r.run_id,
     lastErrorKind: r.last_error_kind,
     nextRetryAt: toIso(r.next_retry_at),
-    attemptCount: Number(r.attempt_count ?? 0)
+    attemptCount: Number(r.attempt_count ?? 0),
+    stitchAccountId: r.stitch_account_id ?? null
   }));
 }

@@ -187,6 +187,7 @@ export const App: React.FC = () => {
       {showProjectSettings && snapshot.activeProject && (
         <ProjectSettingsModal
           project={snapshot.activeProject}
+          stitchAccounts={snapshot.stitchAccounts ?? []}
           onClose={() => setShowProjectSettings(false)}
           onSave={async (input) => setSnapshot(await window.sudhi.updateProjectConfig(input))}
         />

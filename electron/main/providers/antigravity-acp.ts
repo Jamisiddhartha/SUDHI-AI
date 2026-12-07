@@ -61,19 +61,52 @@ export interface AcpTaskHandle {
   steer: (text: string) => Promise<void>;
 }
 
-export async function getAcpModelCatalog(binary: string, env?: NodeJS.ProcessEnv, method?: string): Promise<ProviderModelInfo[]> {
-  const client = new JsonRpcClient(binary, ['acp','--sandbox'], { cwd: os.tmpdir(), env });
+export async function getAcpSessionDetails(
+  binary: string,
+  env?: NodeJS.ProcessEnv,
+  method?: string
+): Promise<{
+  models: ProviderModelInfo[];
+  tierName: string | null;
+  agentInfo?: { name?: string; version?: string };
+}> {
+  const client = new JsonRpcClient(binary, ['acp', '--sandbox'], { cwd: os.tmpdir(), env });
   try {
     client.start();
-    await client.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'sudhi-ai', version: '0.1.0' } });
+    const init = await client.request<{ agentInfo?: { name?: string; version?: string } }>(
+      'initialize',
+      { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'sudhi-ai', version: '0.1.0' } },
+      30000
+    );
     if (method) await client.request('authenticate', { methodId: method });
-    const session = await client.request<AcpSession>('session/new', { cwd: os.tmpdir(), mcpServers: [] });
-    const model = session.configOptions?.find(opt => opt.category === 'model');
-    if (model) return (model.options ?? []).flatMap(opt => opt.value ?
-      [{ id: opt.value, displayName: opt.name ?? opt.value, isDefault: opt.value === model.currentValue }] :
-      (opt.options ?? []).map(value => ({ id: value.value, displayName: value.name ?? value.value })));
-    return (session.models?.availableModels ?? []).map(item => ({ id: item.modelId, displayName: item.name }));
-  } finally { client.close(); }
+    const session = await client.request<AcpSession>(
+      'session/new',
+      { cwd: os.tmpdir(), mcpServers: [] },
+      30000
+    );
+    const tierObj = session._meta?.antigravity?.tier;
+    const tierName =
+      typeof tierObj?.name === 'string' && tierObj.name.trim()
+        ? tierObj.name.trim()
+        : typeof tierObj?.id === 'string' && tierObj.id.trim()
+          ? tierObj.id.trim()
+          : null;
+    const model = session.configOptions?.find((opt) => opt.category === 'model');
+    const models = model
+      ? (model.options ?? []).flatMap((opt) =>
+          opt.value
+            ? [{ id: opt.value, displayName: opt.name ?? opt.value, isDefault: opt.value === model.currentValue }]
+            : (opt.options ?? []).map((value) => ({ id: value.value, displayName: value.name ?? value.value }))
+        )
+      : (session.models?.availableModels ?? []).map((item) => ({ id: item.modelId, displayName: item.name }));
+    return { models, tierName, agentInfo: init.agentInfo };
+  } finally {
+    client.close();
+  }
+}
+
+export async function getAcpModelCatalog(binary: string, env?: NodeJS.ProcessEnv, method?: string): Promise<ProviderModelInfo[]> {
+  return (await getAcpSessionDetails(binary, env, method)).models;
 }
 
 export async function inspectAntigravityConnection(
@@ -108,27 +141,7 @@ export async function inspectAntigravityConnection(
     };
   }
 
-  const client = new JsonRpcClient(binaryPath, ['acp'], { env: localProviderCredentials(existing.authMode) });
   try {
-    client.start();
-    const init = await client.request<{
-      agentInfo?: { name?: string; version?: string };
-      _meta?: { antigravity?: { tier?: unknown } };
-    }>(
-      'initialize',
-      {
-        protocolVersion: 1,
-        clientCapabilities: {
-          fs: { readTextFile: true, writeTextFile: true },
-          terminal: true
-        },
-        clientInfo: { name: 'sudhi-ai', version: '0.1.0' }
-      },
-      30000
-    );
-
-    client.close();
-
     // Check real quota/auth status via `agy usage --json`
     let quota: QuotaSnapshot | null = null;
     let status: ProviderConnection['status'] = 'connected';
@@ -197,13 +210,22 @@ export async function inspectAntigravityConnection(
     }
 
     let availableModels: ProviderModelInfo[] = existing.availableModels ?? [];
+    let planTier: string | null = existing.planTier ?? null;
+    let agentLabel: string | null = null;
     try {
-      availableModels = await getAcpModelCatalog(binaryPath, localProviderCredentials(existing.authMode));
+      const details = await getAcpSessionDetails(binaryPath, localProviderCredentials(existing.authMode));
+      availableModels = details.models;
+      if (details.tierName) planTier = details.tierName;
+      if (details.agentInfo?.name) {
+        agentLabel = `${details.agentInfo.name} (${details.agentInfo.version ?? 'unknown'})`;
+      }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       if (/login|auth|unauthenticated|sign in/i.test(errMsg)) {
         status = 'needs_auth';
         lastError = redactSecrets(errMsg);
+      } else if (!availableModels.length) {
+        throw err;
       }
     }
 
@@ -212,11 +234,9 @@ export async function inspectAntigravityConnection(
       provider: 'antigravity',
       authMode: existing.authMode ?? 'oauth-personal',
       accountIdentity: existing.accountIdentity ?? null,
-      displayLabel:
-        existing.displayLabel ??
-        `${init.agentInfo?.name ?? 'Antigravity ACP'} (${init.agentInfo?.version ?? 'unknown'})`,
+      displayLabel: existing.displayLabel ?? agentLabel ?? 'Google Antigravity',
       ownerMachine: existing.ownerMachine,
-      planTier: existing.planTier ?? null,
+      planTier,
       status,
       activeSessions: existing.activeSessions ?? 0,
       maxConcurrency: existing.maxConcurrency ?? 1,
@@ -232,7 +252,6 @@ export async function inspectAntigravityConnection(
       lastError
     };
   } catch (err) {
-    client.close();
     return {
       id: existing.id,
       provider: 'antigravity',

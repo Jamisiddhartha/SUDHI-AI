@@ -11,7 +11,8 @@
     "start": "npm run build && node scripts/start.mjs",
     "package:win": "npm run verify:release && node scripts/package-windows.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node scripts/test-isolated.mjs",
+    "test:direct": "vitest run",
     "test:isolated": "node scripts/test-isolated.mjs",
     "verify:release": "npm run build && node scripts/verify-release.mjs"
   },

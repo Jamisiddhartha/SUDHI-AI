@@ -151,24 +151,28 @@ export class RunEngine extends EventEmitter {
     }
   }
 
-  async resumeRunsWaitingForStitchKey(): Promise<string[]> {
-    const waiting = await listWaitingDesignRuns(defaultTeamOwner());
+  async resumeRunsWaitingForStitchAccount(accountId?: string | null): Promise<string[]> {
+    const waiting = await listWaitingDesignRuns(defaultTeamOwner(), accountId ?? null);
     const resumed: string[] = [];
     for (const item of waiting) {
-      if (item.lastErrorKind === 'invalid_key') {
+      if (item.lastErrorKind === 'invalid_key' || (accountId && item.lastErrorKind === 'permission_denied')) {
         this.clearRetryTimer(item.runId);
         await clearDesignWaitState(item.runId);
         await appendRunEvent({
           runId: item.runId,
           level: 'info',
           category: 'design',
-          message: 'Replacement Google Stitch API key saved; resuming run automatically.'
+          message: 'Google Stitch reconnected; resuming run automatically.'
         });
         await this.resumeRun(item.runId);
         resumed.push(item.runId);
       }
     }
     return resumed;
+  }
+
+  async resumeRunsWaitingForStitchKey(): Promise<string[]> {
+    return this.resumeRunsWaitingForStitchAccount(null);
   }
 
   private streamRunEvents(runId: string, category: string, taskId?: string) {

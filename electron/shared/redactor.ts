@@ -12,8 +12,14 @@ const SECRET_PATTERNS: SecretPattern[] = [
   { rule: 'AWS Access Key', regex: /\bAKIA[0-9A-Z]{16}\b/g },
   { rule: 'PostgreSQL Connection URI with Password', regex: /\bpostgres(?:ql)?:\/\/[^:\s]+:[^@\s]+@[^\s"'`]+/gi },
   { rule: 'Bearer JWT / OAuth Token', regex: /Bearer\s+[A-Za-z0-9._-]{24,}/gi },
+  { rule: 'Google OAuth Access Token', regex: /\bya29\.[A-Za-z0-9._-]{20,}\b/g },
+  { rule: 'Google OAuth Refresh Token', regex: /\b1\/\/[0-9A-Za-z_-]{20,}\b/g },
+  {
+    rule: 'OAuth Token JSON Field',
+    regex: /"(?:access_token|refresh_token|id_token|client_secret)"\s*:\s*"[^"]{8,}"/gi
+  },
   { rule: 'Private Key Block', regex: /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/g },
-  { rule: 'Generic Secret Assignment', regex: /(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|PASSWORD|AUTH_TOKEN)\s*[:=]\s*["']?[A-Za-z0-9._/@+=-]{12,}["']?/gi }
+  { rule: 'Generic Secret Assignment', regex: /(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|PASSWORD|AUTH_TOKEN)\s*[:=]\s*["']?[A-Za-z0-9._/@+=-]{12,}["']?/gi }
 ];
 
 export function redactSecrets(input: string): string {

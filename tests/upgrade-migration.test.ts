@@ -67,14 +67,15 @@ describe('PostgreSQL additive upgrade migrations (v1 001_init -> latest)', () =>
         [doneTaskId, pausedTaskId, runId]
       );
 
-      // Execute additive forward migrations (002..006)
+      // Execute additive forward migrations (002..007)
       const applied = await runMigrations(upgradePool);
       expect(applied).toEqual([
         '002_run_owner.sql',
         '003_design_comparisons.sql',
         '004_stitch_resilience.sql',
         '005_managed_worker_identity.sql',
-        '006_worker_leases_and_concurrency.sql'
+        '006_worker_leases_and_concurrency.sql',
+        '007_stitch_accounts.sql'
       ]);
 
       // Confirm idempotency on second boot
@@ -119,6 +120,8 @@ describe('PostgreSQL additive upgrade migrations (v1 001_init -> latest)', () =>
       expect(tableNames.has('worker_leases')).toBe(true);
       expect(tableNames.has('run_designs')).toBe(true);
       expect(tableNames.has('design_credentials')).toBe(true);
+      expect(tableNames.has('stitch_accounts')).toBe(true);
+      expect(tableNames.has('stitch_oauth_app_config')).toBe(true);
     } finally {
       await upgradePool.end().catch(() => undefined);
       await adminPool.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`).catch(() => undefined);

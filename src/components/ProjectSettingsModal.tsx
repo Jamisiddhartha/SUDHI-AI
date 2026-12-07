@@ -3,7 +3,8 @@ import { X, Shield } from 'lucide-react';
 import type {
   ProjectAcceptanceConfig,
   ProjectRecord,
-  ProviderType
+  ProviderType,
+  StitchAccountRecord
 } from '../../electron/shared/types';
 
 const ALL_PROVIDERS: Array<{ id: ProviderType; label: string }> = [
@@ -14,6 +15,7 @@ const ALL_PROVIDERS: Array<{ id: ProviderType; label: string }> = [
 
 export const ProjectSettingsModal: React.FC<{
   project: ProjectRecord;
+  stitchAccounts?: StitchAccountRecord[];
   onClose: () => void;
   onSave: (input: {
     projectId: string;
@@ -21,7 +23,7 @@ export const ProjectSettingsModal: React.FC<{
     acceptanceConfig: ProjectAcceptanceConfig;
     defaultBranch: string;
   }) => Promise<void>;
-}> = ({ project, onClose, onSave }) => {
+}> = ({ project, stitchAccounts = [], onClose, onSave }) => {
   const [allowed, setAllowed] = useState<ProviderType[]>(project.allowedProviders);
   const [defaultBranch, setDefaultBranch] = useState(project.defaultBranch);
   const [buildCommand, setBuildCommand] = useState(project.acceptanceConfig.buildCommand ?? '');
@@ -29,6 +31,7 @@ export const ProjectSettingsModal: React.FC<{
   const [devCommand, setDevCommand] = useState(project.acceptanceConfig.devCommand ?? '');
   const [previewUrl, setPreviewUrl] = useState(project.acceptanceConfig.previewUrl ?? '');
   const [designMode, setDesignMode] = useState<NonNullable<ProjectAcceptanceConfig['designComparison']>>(project.acceptanceConfig.designComparison ?? 'off');
+  const [stitchAccountId, setStitchAccountId] = useState<string>(project.acceptanceConfig.stitchAccountId ?? '');
   const [workers, setWorkers] = useState(project.acceptanceConfig.antigravityWorkers ?? 'local');
   const [saving, setSaving] = useState(false);
 
@@ -43,6 +46,7 @@ export const ProjectSettingsModal: React.FC<{
         acceptanceConfig: {
           ...project.acceptanceConfig,
           designComparison: designMode,
+          stitchAccountId: stitchAccountId || null,
           antigravityWorkers: workers,
           designFallbackPolicy: 'wait_for_both',
           buildCommand: buildCommand.trim() || null,
@@ -104,6 +108,31 @@ export const ProjectSettingsModal: React.FC<{
               <option value="auto">When the prompt needs a new or redesigned interface</option>
               <option value="always">For every prompt without an attached design</option>
             </select>
+            <label htmlFor="stitch-account-select" className="section-label">
+              Google Stitch account for {project.name}
+            </label>
+            <select
+              id="stitch-account-select"
+              className="select"
+              value={stitchAccountId}
+              onChange={(event) => setStitchAccountId(event.target.value)}
+            >
+              <option value="">
+                {stitchAccounts.length <= 1
+                  ? 'Auto (single connected account or legacy key)'
+                  : 'Select Google Stitch account (required when multiple connected)'}
+              </option>
+              {stitchAccounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.displayLabel}
+                  {acc.accountEmail ? ` (${acc.accountEmail})` : ''}
+                  {acc.gcpProjectId ? ` · ${acc.gcpProjectId}` : ''}
+                </option>
+              ))}
+            </select>
+            <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+              Only the assigned account’s encrypted tokens are used for this repository. Other accounts are never used silently.
+            </div>
             <div>Send the prompt to Google Stitch and OpenAI Codex. Codex compares both previews, then Antigravity implements the selected design. Attached HTML or images take precedence.</div>
             <div>Implementation starts after both previews have been compared. Interrupted runs keep their completed preview.</div>
             <div className="section-label">Verification & Preview Commands (Per Project)</div>

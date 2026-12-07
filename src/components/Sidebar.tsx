@@ -253,6 +253,7 @@ export const Sidebar: React.FC<{
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                     {c.provider === 'managed_api' ? 'Project Pool' : c.provider} ·{' '}
+                    {c.planTier ? `${c.planTier} · ` : ''}
                     {c.activeSessions}/{Math.min(10, c.maxConcurrency ?? 1)} active
                   </div>
                 </div>

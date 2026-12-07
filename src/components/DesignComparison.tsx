@@ -27,6 +27,7 @@ export function DesignComparison({ runId, revision }: { runId: string; revision:
   const [error, setError] = useState('');
   const [replacementKey, setReplacementKey] = useState('');
   const [savingKey, setSavingKey] = useState(false);
+  const [reconnectingOAuth, setReconnectingOAuth] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
 
@@ -74,6 +75,19 @@ export function DesignComparison({ runId, revision }: { runId: string; revision:
     }
   };
 
+  const handleOpenGoogleSignIn = async () => {
+    if (!review?.stitchAccountId) return;
+    setReconnectingOAuth(true);
+    setError('');
+    try {
+      await window.sudhi.connectStitchOAuth({ accountId: review.stitchAccountId });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setReconnectingOAuth(false);
+    }
+  };
+
   return (
     <section className="card design-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div className="section-label">
@@ -113,8 +127,10 @@ export function DesignComparison({ runId, revision }: { runId: string; revision:
         <div className="warn-banner" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontWeight: 700 }}>
             {review.lastErrorKind === 'invalid_key'
-              ? 'Google Stitch key needs replacement'
-              : 'Waiting for Google Stitch'}
+              ? `Reconnect Google Stitch${review.projectName ? ` for ${review.projectName}` : ''}`
+              : review.lastErrorKind === 'quota_exhausted'
+                ? 'Stitch quota reached'
+                : 'Waiting for Google Stitch'}
           </div>
           <div>{review.waitReason}</div>
           <div style={{ fontSize: 12, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -127,26 +143,45 @@ export function DesignComparison({ runId, revision }: { runId: string; revision:
           </div>
 
           {review.lastErrorKind === 'invalid_key' && (
-            <form
-              onSubmit={handleReplaceKey}
-              style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}
-            >
-              <input
-                className="input mono"
-                type="password"
-                autoComplete="off"
-                placeholder="Paste replacement Google Stitch API key..."
-                value={replacementKey}
-                onChange={(e) => setReplacementKey(e.target.value)}
-              />
-              <button
-                className="btn btn-primary btn-sm"
-                type="submit"
-                disabled={savingKey || !replacementKey.trim()}
-              >
-                {savingKey ? 'Saving...' : 'Replace Stitch key'}
-              </button>
-            </form>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+              {review.stitchAccountId && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={reconnectingOAuth}
+                    onClick={handleOpenGoogleSignIn}
+                  >
+                    {reconnectingOAuth ? 'Waiting for Google sign-in...' : 'Open Google sign-in'}
+                  </button>
+                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                    Opens Google in your browser. Your existing previews and run progress are saved.
+                  </span>
+                </div>
+              )}
+              {!review.stitchAccountId && (
+                <form
+                  onSubmit={handleReplaceKey}
+                  style={{ display: 'flex', gap: 8, alignItems: 'center' }}
+                >
+                  <input
+                    className="input mono"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="Paste replacement Google Stitch API key..."
+                    value={replacementKey}
+                    onChange={(e) => setReplacementKey(e.target.value)}
+                  />
+                  <button
+                    className="btn btn-primary btn-sm"
+                    type="submit"
+                    disabled={savingKey || !replacementKey.trim()}
+                  >
+                    {savingKey ? 'Saving...' : 'Replace Stitch key'}
+                  </button>
+                </form>
+              )}
+            </div>
           )}
         </div>
       )}

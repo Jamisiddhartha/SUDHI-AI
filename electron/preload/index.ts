@@ -5,6 +5,7 @@ import type {
   ProjectAcceptanceConfig,
   ProviderConnection,
   ProviderType,
+  StitchAccountRecord,
   WorkspaceSnapshot
 } from '../shared/types';
 
@@ -13,6 +14,24 @@ import type { DesignReview } from '../shared/design';
 export interface SudhiBridgeApi {
   hasStitchKey: () => Promise<boolean>;
   setStitchKey: (key: string | null) => Promise<void>;
+  saveStitchOAuthApp: (input: {
+    clientId: string;
+    clientSecret?: string | null;
+  }) => Promise<WorkspaceSnapshot>;
+  connectStitchOAuth: (input: {
+    accountId?: string;
+    gcpProjectId?: string;
+    displayLabel?: string;
+    loginHint?: string | null;
+  }) => Promise<{ snapshot: WorkspaceSnapshot; account: StitchAccountRecord }>;
+  cancelStitchOAuth: () => Promise<WorkspaceSnapshot>;
+  connectStitchApiKey: (input: {
+    id?: string;
+    displayLabel: string;
+    apiKey: string;
+    gcpProjectId?: string | null;
+  }) => Promise<{ snapshot: WorkspaceSnapshot; account: StitchAccountRecord }>;
+  removeStitchAccount: (accountId: string) => Promise<WorkspaceSnapshot>;
   getDesignReview: (runId: string) => Promise<DesignReview | null>;
   getSnapshot: () => Promise<WorkspaceSnapshot>;
   configureDatabase: (databaseUrl: string) => Promise<WorkspaceSnapshot>;
@@ -109,6 +128,11 @@ export interface SudhiBridgeApi {
 const api: SudhiBridgeApi = {
   hasStitchKey: () => ipcRenderer.invoke('sudhi:stitch-status'),
   setStitchKey: key => ipcRenderer.invoke('sudhi:stitch-key', key),
+  saveStitchOAuthApp: input => ipcRenderer.invoke('sudhi:stitch-oauth-app', input),
+  connectStitchOAuth: input => ipcRenderer.invoke('sudhi:stitch-connect-oauth', input),
+  cancelStitchOAuth: () => ipcRenderer.invoke('sudhi:stitch-cancel-oauth'),
+  connectStitchApiKey: input => ipcRenderer.invoke('sudhi:stitch-connect-apikey', input),
+  removeStitchAccount: accountId => ipcRenderer.invoke('sudhi:stitch-remove-account', accountId),
   getDesignReview: runId => ipcRenderer.invoke('sudhi:design-review', runId),
   getSnapshot: () => ipcRenderer.invoke('sudhi:get-snapshot'),
   configureDatabase: (databaseUrl) => ipcRenderer.invoke('sudhi:configure-database', databaseUrl),

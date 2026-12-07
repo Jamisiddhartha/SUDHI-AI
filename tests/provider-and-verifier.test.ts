@@ -34,6 +34,7 @@ describe('Dynamic provider discovery, live protocol inspection & browser verific
       expect(['connected', 'needs_auth', 'rate_limited']).toContain(agyConn.status);
       if (agyConn.status === 'connected') {
         expect(agyConn.availableModels.length).toBeGreaterThan(0);
+        expect(agyConn.planTier).toBeTruthy();
       }
     }
 

@@ -35,6 +35,12 @@ import {
   getStitchKey,
   StitchFailureError
 } from '../providers/stitch';
+import {
+  listStitchAccounts,
+  resolveStitchAccountCredential,
+  StitchOAuthError,
+  updateStitchAccountStatus
+} from '../providers/stitch-oauth';
 import type { ProviderManager } from '../providers/manager';
 
 export const MAX_STITCH_AUTO_ATTEMPTS = 6;
@@ -228,7 +234,32 @@ export async function prepareDesign(input: {
     throw new Error('Connect and authorize Antigravity for this project, then resume the run.');
   }
 
-  await beginDesign(runId, designPolicy);
+  // Determine Stitch account strictly from per-repo configuration (no silent cross-account fallback)
+  let assignedAccountId: string | null = project.acceptanceConfig.stitchAccountId ?? null;
+  if (!assignedAccountId) {
+    const connectedAccounts = await listStitchAccounts().catch(() => []);
+    if (connectedAccounts.length === 1) {
+      assignedAccountId = connectedAccounts[0]!.id;
+    } else if (connectedAccounts.length > 1) {
+      await beginDesign(runId, designPolicy, null);
+      const msg = `Multiple Google Stitch accounts are connected. Select which account to use for ${project.name} in Project Settings.`;
+      await saveDesignWaitState(runId, {
+        waitReason: msg,
+        attemptCount: 0,
+        nextRetryAt: null,
+        lastErrorKind: 'invalid_key'
+      });
+      await onProgress(msg);
+      throw new DesignWaitSignal({
+        kind: 'invalid_key',
+        waitReason: msg,
+        nextRetryAt: null,
+        attemptCount: 0
+      });
+    }
+  }
+
+  await beginDesign(runId, designPolicy, assignedAccountId);
   const saved = (await getDesign(runId))!;
   if (saved.decision?.mode === 'single_design') throw new Error('This older run used one design. Start a new run to compare both providers.');
   if (saved.decision) {
@@ -282,15 +313,29 @@ export async function prepareDesign(input: {
 
     let candidate: DesignCandidate;
     if (provider === 'stitch') {
-      const stitchKey = await getStitchKey();
-      const rawStitch = await generateStitchDesign({
-        key: stitchKey,
-        runId,
-        brief,
-        projectId: saved.stitch_project,
-        screenId: saved.stitch_screen,
-        signal
-      });
+      const rawStitch = assignedAccountId
+        ? await (async () => {
+            const credential = await resolveStitchAccountCredential(assignedAccountId);
+            return generateStitchDesign({
+              credential,
+              runId,
+              brief,
+              projectId: saved.stitch_project,
+              screenId: saved.stitch_screen,
+              signal
+            });
+          })()
+        : await (async () => {
+            const stitchKey = await getStitchKey();
+            return generateStitchDesign({
+              key: stitchKey,
+              runId,
+              brief,
+              projectId: saved.stitch_project,
+              screenId: saved.stitch_screen,
+              signal
+            });
+          })();
       let mobileScreenshot = rawStitch.mobileScreenshot ?? null;
       if (!mobileScreenshot && input.browser) {
         mobileScreenshot = await renderHtmlForViewports(rawStitch.html, input.browser, signal, [
@@ -339,28 +384,47 @@ export async function prepareDesign(input: {
       const classified =
         reason instanceof StitchFailureError
           ? reason
-          : reason instanceof Error &&
-              /401|403|429|rate|quota|allowance|exhausted|timeout|timed out|econn|enotfound|fetch failed|network|5\d\d|stitch api key/i.test(
-                reason.message
-              )
-            ? classifyStitchError(reason)
-            : null;
+          : reason instanceof StitchOAuthError
+            ? new StitchFailureError({
+                kind: reason.kind,
+                httpStatus: reason.httpStatus,
+                userMessage:
+                  reason.kind === 'invalid_key'
+                    ? `Reconnect Google Stitch for ${project.name}: Google authorization expired or needs verification.`
+                    : reason.message
+              })
+            : reason instanceof Error &&
+                /401|403|429|rate|quota|allowance|exhausted|timeout|timed out|econn|enotfound|fetch failed|network|5\d\d|stitch api key|unauthenticated|invalid_grant/i.test(
+                  reason.message
+                )
+              ? classifyStitchError(reason)
+              : null;
 
       if (!classified || classified.kind === 'unknown') {
         throw reason;
       }
 
       if (classified.kind === 'invalid_key' || classified.kind === 'permission_denied') {
+        const reconnectMsg =
+          assignedAccountId && classified.kind === 'invalid_key'
+            ? `Reconnect Google Stitch for ${project.name}: Google needs your authorization again.`
+            : classified.userMessage;
+        if (assignedAccountId) {
+          await updateStitchAccountStatus(assignedAccountId, {
+            status: 'needs_auth',
+            lastError: reconnectMsg
+          }).catch(() => undefined);
+        }
         await saveDesignWaitState(runId, {
-          waitReason: classified.userMessage,
+          waitReason: reconnectMsg,
           attemptCount: saved.attempt_count,
           nextRetryAt: null,
           lastErrorKind: classified.kind
         });
-        await onProgress(classified.userMessage);
+        await onProgress(reconnectMsg);
         throw new DesignWaitSignal({
           kind: classified.kind,
-          waitReason: classified.userMessage,
+          waitReason: reconnectMsg,
           nextRetryAt: null,
           attemptCount: saved.attempt_count
         });
@@ -372,9 +436,16 @@ export async function prepareDesign(input: {
         const delayMs = classified.retryAfterMs ?? DEFAULT_QUOTA_RECHECK_MS;
         const nextRetryAt = new Date(Math.max(Date.now() + 1000, classified.resetAt ? Date.parse(classified.resetAt) : Date.now() + delayMs)).toISOString();
         const waitReason = classified.resetAt
-          ? `Google Stitch allowance exhausted. Waiting for reset at ${new Date(nextRetryAt).toLocaleTimeString()}.`
-          : `Google Stitch allowance exhausted. Rechecking capacity at ${new Date(nextRetryAt).toLocaleTimeString()}.`;
+          ? `Stitch quota reached for ${project.name}. Waiting for reset at ${new Date(nextRetryAt).toLocaleTimeString()}.`
+          : `Stitch quota reached for ${project.name}. Next retry check at ${new Date(nextRetryAt).toLocaleTimeString()}.`;
 
+        if (assignedAccountId) {
+          await updateStitchAccountStatus(assignedAccountId, {
+            status: 'rate_limited',
+            rateLimitResetAt: nextRetryAt,
+            lastError: waitReason
+          }).catch(() => undefined);
+        }
         await saveDesignWaitState(runId, {
           waitReason,
           attemptCount: nextAttempt,

@@ -82,8 +82,31 @@ export interface ProjectReadiness {
 
 import type { DesignFallbackPolicy } from './design';
 
+export type StitchAuthMode = 'oauth_pkce' | 'api_key';
+
+export interface StitchAccountRecord {
+  id: string;
+  ownerMachine: string;
+  authMode: StitchAuthMode;
+  accountEmail: string | null;
+  displayLabel: string;
+  gcpProjectId: string | null;
+  oauthClientId: string | null;
+  status: 'connected' | 'needs_auth' | 'rate_limited' | 'error';
+  rateLimitResetAt: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
+export interface StitchOAuthAppInfo {
+  configured: boolean;
+  clientId: string | null;
+  hasClientSecret: boolean;
+}
+
 export interface ProjectAcceptanceConfig {
   antigravityWorkers?: 'local' | 'managed_gemini';
+  stitchAccountId?: string | null;
   designComparison?: 'auto' | 'always' | 'off';
   designFallbackPolicy?: DesignFallbackPolicy;
   buildCommand?: string | null;
@@ -421,6 +444,8 @@ export interface WorkspaceSnapshot {
   inspection: ProjectInspection | null;
   readiness?: ProjectReadiness | null;
   connections: ProviderConnection[];
+  stitchAccounts?: StitchAccountRecord[];
+  stitchOAuthApp?: StitchOAuthAppInfo | null;
   teamSummary: TeamBoardSummary[];
   runs: RunRecord[];
   activeRun: RunRecord | null;

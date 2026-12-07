@@ -5,6 +5,8 @@ import { saveStitchResource } from '../db/designs';
 import type { DesignCandidate, StitchErrorKind } from '../../shared/design';
 import { redactSecrets } from '../../shared/redactor';
 
+import type { StitchAuthCredential } from './stitch-oauth';
+
 export class StitchFailureError extends Error {
   readonly kind: StitchErrorKind;
   readonly retryAfterMs: number | null;
@@ -129,9 +131,9 @@ export function classifyStitchError(error: unknown, nowMs = Date.now()): StitchF
   const timing = extractRetryFromMetadata(error, rawMessage, nowMs);
 
   const keyRejected = code === 'AUTH_FAILED' || httpStatus === 401 ||
-    /api[_ ]?key.*(?:invalid|expired|revoked|not valid)|revoked.*key|unauthenticated/.test(lower);
+    /api[_ ]?key.*(?:invalid|expired|revoked|not valid)|revoked.*key|unauthenticated|invalid authentication|invalid_grant|oauth.*expired|token.*(?:expired|revoked|invalid)/.test(lower);
   if (keyRejected) return new StitchFailureError({
-    kind: 'invalid_key', httpStatus, userMessage: 'Google Stitch rejected this credential. Replace the key in Connections.'
+    kind: 'invalid_key', httpStatus, userMessage: 'Google Stitch needs your authorization again. Reconnect Google Stitch or check your credential.'
   });
 
   const shortWindow = /per[ _-]?(?:second|minute)|requests?\s*\/\s*(?:s|min)|too many requests|rate[-_ ]?limit exceeded/.test(lower);
@@ -336,7 +338,8 @@ async function downloadAsset(value: string, limit: number, signal: AbortSignal):
 }
 
 export async function generateStitchDesign(input: {
-  key: string;
+  key?: string;
+  credential?: StitchAuthCredential;
   runId: string;
   brief: string;
   projectId: string | null;
@@ -344,11 +347,19 @@ export async function generateStitchDesign(input: {
   signal: AbortSignal;
 }): Promise<DesignCandidate> {
   const { Stitch, StitchToolClient } = await import('@google/stitch-sdk');
-  const client = new StitchToolClient({
-    apiKey: input.key,
-    baseUrl: 'https://stitch.googleapis.com/mcp',
-    timeout: 240000
-  });
+  const client =
+    input.credential?.authMode === 'oauth_pkce'
+      ? new StitchToolClient({
+          accessToken: input.credential.accessToken,
+          projectId: input.credential.projectId ?? undefined,
+          baseUrl: 'https://stitch.googleapis.com/mcp',
+          timeout: 240000
+        })
+      : new StitchToolClient({
+          apiKey: input.credential?.apiKey ?? input.key,
+          baseUrl: 'https://stitch.googleapis.com/mcp',
+          timeout: 240000
+        });
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(300000)]);
   const abort = () => {
     void client.close().catch(() => undefined);

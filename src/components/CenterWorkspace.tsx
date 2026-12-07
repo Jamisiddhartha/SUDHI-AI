@@ -187,6 +187,9 @@ export const CenterWorkspace: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [selection, setSelection] = useState<CanvasNodeSelection | null>(null);
   const [designReview, setDesignReview] = useState<DesignReview | null>(null);
+  const [dismissedReconnect, setDismissedReconnect] = useState<Record<string, boolean>>({});
+  const [reconnectingStitch, setReconnectingStitch] = useState(false);
+  const [stitchReconnectErr, setStitchReconnectErr] = useState<string | null>(null);
   const [attachmentPreview, setAttachmentPreview] = useState<{
     mediaType: string;
     dataUrl: string | null;
@@ -288,7 +291,12 @@ export const CenterWorkspace: React.FC<{
           ? `${lead} · 1 worker active`
           : `${lead} · ${runningTasks.length} workers active`;
     } else if (activeRun.status === 'waiting' && designReview?.waitReason) {
-      nowText = 'Waiting for Google Stitch availability';
+      nowText =
+        designReview.lastErrorKind === 'quota_exhausted'
+          ? 'Stitch quota reached'
+          : designReview.lastErrorKind === 'invalid_key'
+            ? `Reconnect Google Stitch for ${designReview.projectName ?? activeProject.name}`
+            : 'Waiting for Google Stitch availability';
     } else if (activeRun.status === 'inspecting' || activeRun.status === 'planning') {
       nowText = 'Inspecting repository & planning dynamic DAG';
     } else if (activeRun.status === 'integrating') {
@@ -318,7 +326,7 @@ export const CenterWorkspace: React.FC<{
       attnParts.push(`${pendingApprovals.length} approval request(s)`);
     }
     if (designReview?.lastErrorKind === 'invalid_key') {
-      attnParts.push('Replace Stitch API key');
+      attnParts.push(`Reconnect Google Stitch for ${designReview.projectName ?? activeProject.name}`);
     }
     if (failedTasks.length > 0) {
       attnParts.push(`${failedTasks.length} failed task(s)`);
@@ -963,6 +971,68 @@ export const CenterWorkspace: React.FC<{
           </div>
         )
       )}
+
+      {/* Reconnect Google Stitch Pop-up (ONLY when Google needs fresh authorization, NEVER on quota exhaustion) */}
+      {activeRun?.status === 'waiting' &&
+        designReview?.lastErrorKind === 'invalid_key' &&
+        designReview?.stitchAccountId &&
+        !dismissedReconnect[activeRun.id] && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ width: 'min(480px, 100%)', padding: 20, gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>
+                  Reconnect Google Stitch for {designReview.projectName ?? activeProject.name}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    setDismissedReconnect((prev) => ({ ...prev, [activeRun.id]: true }))
+                  }
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                Google needs fresh browser sign-in or device verification for this account. Complete verification on Google’s page; Sudhi AI will preserve your saved OpenAI preview and resume this exact run automatically.
+              </div>
+              {stitchReconnectErr && <div className="error-banner">{stitchReconnectErr}</div>}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={reconnectingStitch}
+                  onClick={() =>
+                    setDismissedReconnect((prev) => ({ ...prev, [activeRun.id]: true }))
+                  }
+                >
+                  Later
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={reconnectingStitch}
+                  onClick={async () => {
+                    if (!designReview.stitchAccountId) return;
+                    setReconnectingStitch(true);
+                    setStitchReconnectErr(null);
+                    try {
+                      await window.sudhi.connectStitchOAuth({
+                        accountId: designReview.stitchAccountId
+                      });
+                    } catch (err) {
+                      setStitchReconnectErr(err instanceof Error ? err.message : String(err));
+                    } finally {
+                      setReconnectingStitch(false);
+                    }
+                  }}
+                >
+                  {reconnectingStitch ? 'Waiting for Google sign-in...' : 'Open Google sign-in'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
     </main>
   );
 };
