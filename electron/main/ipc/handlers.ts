@@ -256,7 +256,7 @@ export function registerIpcHandlers(deps: {
     return chooseDesign(runId, deps.state.activeProjectId, defaultTeamOwner(), winner);
   });
   const buildSnapshot = async (): Promise<WorkspaceSnapshot> => {
-    const envCfg = loadDesktopDatabase(deps.state.envDir);
+    const envCfg = await loadDesktopDatabase(deps.state.envDir);
     const dbStatus = await checkDatabaseHealth(envCfg.configured);
 
     if (!dbStatus.connected) {
@@ -394,7 +394,7 @@ export function registerIpcHandlers(deps: {
   handle('sudhi:configure-database', async (_evt, databaseUrl: string) => {
     const pool = await connectDatabasePool(databaseUrl);
     await runMigrations(pool);
-    saveDesktopDatabase(databaseUrl, deps.state.envDir);
+    await saveDesktopDatabase(databaseUrl, deps.state.envDir);
     await deps.providerManager.resetStaleSessionCounts();
     await deps.runEngine.recoverOnStartup();
     broadcast();

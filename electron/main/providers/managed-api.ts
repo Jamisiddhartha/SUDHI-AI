@@ -47,7 +47,7 @@ export async function validateAndSaveManagedCapacity(
     availableModels = (json.data ?? [])
       .slice(0, 25)
       .map((m) => ({ id: m.id, displayName: m.id }));
-    encrypted = encryptSecretPayload({ apiKey: input.apiKey.trim() });
+    encrypted = await encryptSecretPayload({ apiKey: input.apiKey.trim() });
   } else if (input.authMode === 'gemini-api') {
     if (!input.apiKey?.trim()) {
       throw new Error('A Gemini API key is required for gemini-api organization capacity.');
@@ -65,13 +65,13 @@ export async function validateAndSaveManagedCapacity(
     if (!binary) throw new Error('Install the Antigravity CLI before connecting Gemini workers.');
     availableModels = await getAcpModelCatalog(binary, { GEMINI_API_KEY: input.apiKey.trim(), AGY_ADC_AUTH: undefined, GOOGLE_API_KEY: undefined }, 'gemini-api-key');
     if (!availableModels.length) throw new Error('This credential did not advertise any Antigravity models.');
-    encrypted = encryptSecretPayload({ apiKey: input.apiKey.trim() });
+    encrypted = await encryptSecretPayload({ apiKey: input.apiKey.trim() });
   } else {
     // google-adc
     if (!input.gcpProjectId?.trim()) {
       throw new Error('A Google Cloud project ID is required for google-adc capacity.');
     }
-    encrypted = encryptSecretPayload({ gcpProjectId: input.gcpProjectId.trim() });
+    encrypted = await encryptSecretPayload({ gcpProjectId: input.gcpProjectId.trim() });
   }
 
   const conn: ProviderConnection = {
@@ -116,7 +116,7 @@ export async function loadManagedCapacityEnv(
   if (!encoded) {
     throw new Error(`No stored credentials found for organization connection "${connection.displayLabel}".`);
   }
-  const secret = decryptSecretPayload(encoded);
+  const secret = await decryptSecretPayload(encoded);
   if (connection.authMode === 'openai-api' && secret.apiKey) {
     return { OPENAI_API_KEY: secret.apiKey };
   }

@@ -22,7 +22,7 @@ async function bootstrap(): Promise<void> {
   const runEngine = new RunEngine(providerManager);
   const teamServer = new TeamBoardServer(runEngine);
 
-  const envCfg = loadDesktopDatabase(envDir);
+  const envCfg = await loadDesktopDatabase(envDir);
   if (envCfg.configured && envCfg.databaseUrl) {
     try {
       const pool = await connectDatabasePool(envCfg.databaseUrl);

@@ -44,11 +44,14 @@ let stitchCallBehavior: 'ok' | 'quota' | 'unauthorized' = 'ok';
 vi.mock('electron', () => ({
   shell: { openExternal: vi.fn(async () => undefined) },
   safeStorage: {
-    isEncryptionAvailable: () => true,
-    encryptString: (text: string) => Buffer.from(`vitest-enc:${text}`, 'utf8'),
-    decryptString: (buf: Buffer) => {
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (text: string) => Buffer.from(`vitest-enc:${text}`, 'utf8'),
+    decryptStringAsync: async (buf: Buffer) => {
       const s = buf.toString('utf8');
-      return s.startsWith('vitest-enc:') ? s.slice('vitest-enc:'.length) : s;
+      return {
+        result: s.startsWith('vitest-enc:') ? s.slice('vitest-enc:'.length) : s,
+        shouldReEncrypt: false
+      };
     }
   }
 }));
@@ -219,7 +222,7 @@ describe('Google Stitch Desktop OAuth PKCE, renewal, isolation & Reconnect', () 
       expect(authParsed.searchParams.get('prompt')).toBe('consent select_account');
 
       // Simulate restart with expired access token but valid refresh token -> automatic renewal
-      const expiredPayload = encryptSecretPayload({
+      const expiredPayload = await encryptSecretPayload({
         refreshToken: '1//0gInitialRefreshTokenABCDEFGH123456789',
         accessToken: 'ya29.old-expired-token-1234567890',
         expiresAt: String(Date.now() - 10_000)
@@ -265,12 +268,12 @@ describe('Google Stitch Desktop OAuth PKCE, renewal, isolation & Reconnect', () 
     const accBId = randomUUID();
     cleanupAccountIds.push(accAId, accBId);
 
-    const encA = encryptSecretPayload({
+    const encA = await encryptSecretPayload({
       refreshToken: '1//0gRefreshAccountA-00000000000000000000',
       accessToken: 'ya29.access-A-valid-00000000000000000000',
       expiresAt: String(Date.now() + 3600_000)
     });
-    const encB = encryptSecretPayload({
+    const encB = await encryptSecretPayload({
       refreshToken: '1//0gRefreshAccountB-00000000000000000000',
       accessToken: 'ya29.access-B-valid-00000000000000000000',
       expiresAt: String(Date.now() + 3600_000)

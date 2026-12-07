@@ -100,7 +100,7 @@ async function loadStitchOAuthClientCreds(owner = defaultTeamOwner()): Promise<{
   if (row?.client_id) {
     let clientSecret: string | undefined;
     if (row.encrypted_payload) {
-      const dec = decryptSecretPayload(row.encrypted_payload);
+      const dec = await decryptSecretPayload(row.encrypted_payload);
       if (dec.clientSecret) clientSecret = dec.clientSecret;
     }
     return { clientId: row.client_id, clientSecret };
@@ -125,7 +125,7 @@ export async function saveStitchOAuthAppConfig(input: {
   }
   const owner = defaultTeamOwner();
   const trimmedSecret = input.clientSecret?.trim() || '';
-  const encrypted = trimmedSecret ? encryptSecretPayload({ clientSecret: trimmedSecret }) : null;
+  const encrypted = trimmedSecret ? await encryptSecretPayload({ clientSecret: trimmedSecret }) : null;
   await getPool().query(
     `INSERT INTO stitch_oauth_app_config (owner_machine, client_id, encrypted_payload, updated_at)
      VALUES ($1, $2, $3, NOW())
@@ -243,7 +243,7 @@ export async function saveStitchApiKeyAccount(input: {
 
   const owner = defaultTeamOwner();
   const id = input.id ?? crypto.randomUUID();
-  const encrypted = encryptSecretPayload({ apiKey: key });
+  const encrypted = await encryptSecretPayload({ apiKey: key });
 
   const res = await getPool().query<StitchAccountRow>(
     `INSERT INTO stitch_accounts (
@@ -502,7 +502,7 @@ export async function connectStitchWithOAuth(input: {
       [input.accountId, owner]
     );
     if (prev.rows[0]?.encrypted_payload) {
-      refreshToken = decryptSecretPayload(prev.rows[0].encrypted_payload).refreshToken ?? '';
+      refreshToken = (await decryptSecretPayload(prev.rows[0].encrypted_payload)).refreshToken ?? '';
     }
   }
   if (!refreshToken) {
@@ -542,7 +542,7 @@ export async function connectStitchWithOAuth(input: {
   targetId = targetId ?? crypto.randomUUID();
 
   const label = input.displayLabel?.trim() || email || `Google Stitch (${gcpProjectId})`;
-  const encryptedPayload = encryptSecretPayload({
+  const encryptedPayload = await encryptSecretPayload({
     refreshToken,
     accessToken,
     expiresAt: String(expiresAt),
@@ -595,7 +595,7 @@ export async function resolveStitchAccountCredential(
       });
     }
 
-    const secret = decryptSecretPayload(row.encrypted_payload);
+    const secret = await decryptSecretPayload(row.encrypted_payload);
     if (row.auth_mode === 'api_key') {
       if (!secret.apiKey) {
         await updateStitchAccountStatus(accountId, {
@@ -690,7 +690,7 @@ export async function resolveStitchAccountCredential(
 
       if (authFailed) {
         const sanitized = 'Google Stitch needs your authorization again. Reconnect Google Stitch.';
-        const clearedPayload = encryptSecretPayload({
+        const clearedPayload = await encryptSecretPayload({
           ...(clientSecret ? { clientSecret } : {})
         });
         await getPool().query(
@@ -720,7 +720,7 @@ export async function resolveStitchAccountCredential(
     const freshAccess = json.access_token;
     const freshRefresh = json.refresh_token || secret.refreshToken;
     const nextExp = Date.now() + Math.max(60, Number(json.expires_in ?? 3600)) * 1000;
-    const nextPayload = encryptSecretPayload({
+    const nextPayload = await encryptSecretPayload({
       refreshToken: freshRefresh,
       accessToken: freshAccess,
       expiresAt: String(nextExp),

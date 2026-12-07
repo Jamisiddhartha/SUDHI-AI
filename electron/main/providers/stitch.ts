@@ -226,7 +226,7 @@ export async function setStitchKey(key: string | null) {
   } finally {
     await client.close().catch(() => undefined);
   }
-  const encrypted = encryptSecretPayload({ key: key.trim() });
+  const encrypted = await encryptSecretPayload({ key: key.trim() });
   await getPool().query(
     'INSERT INTO design_credentials VALUES ($1,$2) ON CONFLICT (owner_machine) DO UPDATE SET encrypted_payload = EXCLUDED.encrypted_payload',
     [owner, encrypted]
@@ -245,7 +245,7 @@ export async function getStitchKey(): Promise<string> {
       userMessage: 'Add your Google Stitch API key in Connections to continue.'
     });
   }
-  const key = decryptSecretPayload(row.encrypted_payload).key;
+  const key = (await decryptSecretPayload(row.encrypted_payload)).key;
   if (!key) {
     throw new StitchFailureError({
       kind: 'invalid_key',
